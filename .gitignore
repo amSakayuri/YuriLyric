@@ -1,0 +1,21 @@
+# Gradle and Kotlin caches
+.gradle/
+.kotlin/
+
+# Build output
+/build/
+/desktopApp/build/
+/shared/build/
+/out/
+/desktopApp/out/
+/shared/out/
+
+# IntelliJ and local configuration
+/.idea/
+*.iml
+/local.properties
+
+# File manager metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
