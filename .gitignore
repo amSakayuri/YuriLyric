@@ -14,6 +14,18 @@
 /.idea/
 *.iml
 /local.properties
+/theme/
+/desktopApp/theme/
+AGENTS.md
+
+# Local JVM tests
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/account/CadenceLyricsTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/account/CadencePlaylistPagesTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/account/CadenceTrackGenreTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/account/DesktopNeteasePlaylistsTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/playback/DesktopAppPreferencesTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/playback/ListeningHistoryTest.kt
+/shared/src/jvmTest/kotlin/cn/amsakayuri/music/ui/DesktopThemeStoreTest.kt
 
 # File manager metadata
 Thumbs.db

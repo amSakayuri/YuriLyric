@@ -1,49 +1,320 @@
 package cn.amsakayuri.music
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import cn.amsakayuri.music.account.NeteaseAccount
+import cn.amsakayuri.music.account.NeteasePlaylistState
+import cn.amsakayuri.music.account.NeteasePlaylistTrack
+import cn.amsakayuri.music.account.NeteaseSearch
+import cn.amsakayuri.music.ui.DashboardScreen
+import cn.amsakayuri.music.ui.AppSettingsScreen
+import cn.amsakayuri.music.ui.AppThemeMode
+import cn.amsakayuri.music.ui.DashboardState
+import cn.amsakayuri.music.ui.DashboardTrack
+import cn.amsakayuri.music.ui.IdlePlaybackController
+import cn.amsakayuri.music.ui.ImmersiveColorRole
+import cn.amsakayuri.music.ui.ListeningHistoryScreen
+import cn.amsakayuri.music.ui.ListeningHistoryState
+import cn.amsakayuri.music.ui.NavigationSidebar
+import cn.amsakayuri.music.ui.NeteaseAccountEntry
+import cn.amsakayuri.music.ui.NeteaseSearchScreen
+import cn.amsakayuri.music.ui.NeteasePlaylistDetailsScreen
+import cn.amsakayuri.music.ui.NeteasePlaylistsScreen
+import cn.amsakayuri.music.ui.NeteaseSignInDialog
+import cn.amsakayuri.music.ui.PlaybackBar
+import cn.amsakayuri.music.ui.PlaybackAction
+import cn.amsakayuri.music.ui.PlaybackController
+import cn.amsakayuri.music.ui.PlayerTheme
+import cn.amsakayuri.music.ui.PlayerThemeLibrary
+import cn.amsakayuri.music.ui.ThemeScreen
+import cn.amsakayuri.music.ui.TitleBar
+import cn.amsakayuri.music.ui.YuriLyricTheme
+import cn.amsakayuri.music.ui.nowplaying.NowPlayingPreferences
+import cn.amsakayuri.music.ui.nowplaying.NowPlayingScreen
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
-import yurilyric.shared.generated.resources.Res
-import yurilyric.shared.generated.resources.compose_multiplatform
+internal enum class AppPage {
+    Dashboard,
+    Search,
+    Playlists,
+    RecentlyPlayed,
+    Theme,
+    Settings,
+}
+
+private data class Destination(val page: AppPage, val playlistId: Long? = null)
+
+private val NowPlayingEntrance = slideInVertically(
+    animationSpec = tween(380, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
+    initialOffsetY = { height -> height / 7 },
+) + fadeIn(tween(260))
 
 @Composable
-@Preview
-fun App() {
-    MaterialTheme {
-        var showContent by remember { mutableStateOf(false) }
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .safeContentPadding()
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Button(onClick = { showContent = !showContent }) {
-                Text("点击我！")
+fun App(
+    isMaximized: Boolean,
+    onMinimize: () -> Unit,
+    onToggleMaximize: () -> Unit,
+    onClose: () -> Unit,
+    windowDragArea: @Composable (Modifier) -> Unit,
+    dashboard: DashboardState = DashboardState(),
+    neteaseAccount: NeteaseAccount? = null,
+    playbackController: PlaybackController? = null,
+    nowPlayingFullscreen: Boolean = false,
+    onToggleNowPlayingFullscreen: (() -> Unit)? = null,
+    initialNowPlayingPreferences: NowPlayingPreferences = NowPlayingPreferences(),
+    onNowPlayingPreferences: (NowPlayingPreferences) -> Unit = {},
+    listeningHistory: StateFlow<ListeningHistoryState>? = null,
+    initialTheme: AppThemeMode = AppThemeMode.System,
+    onThemeChange: (AppThemeMode) -> Unit = {},
+    onOpenAudioOutput: (() -> Boolean)? = null,
+    initialThemeLibrary: PlayerThemeLibrary? = null,
+    saveThemeLibrary: (PlayerThemeLibrary) -> Boolean = { true },
+    importTheme: (() -> PlayerTheme?)? = null,
+    exportTheme: ((PlayerTheme) -> Boolean)? = null,
+    themeStorageWarning: String? = null,
+) {
+    val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
+    val destination = pages.last()
+    val currentPage = destination.page
+    fun open(destination: Destination) {
+        if (destination != pages.last()) pages.add(destination)
+    }
+    val openPage: (AppPage) -> Unit = { page ->
+        open(Destination(page))
+    }
+    val openPlaylist: (Long) -> Unit = { id -> open(Destination(AppPage.Playlists, id)) }
+    var loginOpen by remember { mutableStateOf(false) }
+    val profile = neteaseAccount?.profile?.collectAsState()?.value
+    val playlists = neteaseAccount?.playlistState?.collectAsState()?.value ?: NeteasePlaylistState()
+    val accountScope = rememberCoroutineScope()
+    val playback = playbackController ?: remember { IdlePlaybackController() }
+    val playRecentTrack: ((DashboardTrack) -> Unit)? = if (playbackController != null && neteaseAccount != null) {
+        play@{ track ->
+            val id = track.neteaseId?.takeIf { it > 0 } ?: return@play
+            if (profile == null) {
+                loginOpen = true
+            } else {
+                playback.perform(PlaybackAction.PlayNeteaseTrack(
+                    track = NeteasePlaylistTrack(
+                        id = id,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        coverUrl = track.coverUrl,
+                        durationMs = track.durationMs,
+                    ),
+                    cover = track.artwork,
+                ))
             }
-            AnimatedVisibility(showContent) {
-                val greeting = remember { Greeting().greet() }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(painterResource(Res.drawable.compose_multiplatform), null)
-                    Text("Compose: $greeting")
+        }
+    } else null
+    var nowPlayingOpen by remember { mutableStateOf(false) }
+    var displayOptions by remember { mutableStateOf(initialNowPlayingPreferences) }
+    var theme by remember { mutableStateOf(initialTheme) }
+    var library by remember {
+        val default = PlayerTheme().withDisplayColors(initialNowPlayingPreferences.solidRgb, initialNowPlayingPreferences.lyricRgb)
+        mutableStateOf(initialThemeLibrary ?: PlayerThemeLibrary(listOf(default)))
+    }
+    fun updateLibrary(next: PlayerThemeLibrary): Boolean {
+        if (next == library) return true
+        if (!saveThemeLibrary(next)) return false
+        library = next
+        return true
+    }
+    val activeTheme = library.active
+    val nowPlayingPreferences = displayOptions.copy(
+        solidRgb = activeTheme.rgb(ImmersiveColorRole.Solid),
+        lyricRgb = activeTheme.rgb(ImmersiveColorRole.Lyrics),
+    )
+    val updateNowPlaying: (NowPlayingPreferences) -> Unit = {
+        if (it.solidRgb != nowPlayingPreferences.solidRgb || it.lyricRgb != nowPlayingPreferences.lyricRgb) {
+            val updated = activeTheme.withDisplayColors(it.solidRgb, it.lyricRgb)
+            updateLibrary(library.update(library.activeIndex, updated))
+        }
+        val options = it.copy(solidRgb = displayOptions.solidRgb, lyricRgb = displayOptions.lyricRgb)
+        if (displayOptions != options) {
+            displayOptions = options
+            onNowPlayingPreferences(options)
+        }
+    }
+    val openNowPlaying: () -> Unit = { nowPlayingOpen = true }
+
+    YuriLyricTheme(theme, activeTheme) { usesMiSans ->
+        val colors = MaterialTheme.colorScheme
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val sidebarWidth = (maxWidth * 0.18f).coerceIn(150.dp, 240.dp)
+            Column(Modifier.fillMaxSize().background(colors.background)
+                .drawBehind {
+                    val edge = sidebarWidth.roundToPx().toFloat()
+                    drawRect(colors.surfaceContainerLow, size = Size(edge, size.height))
+                    drawLine(colors.outlineVariant.copy(alpha = .55f), Offset(edge, 0f), Offset(edge, size.height))
+                }
+                .then(if (nowPlayingOpen) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier)) {
+                TitleBar(
+                    currentPage = currentPage,
+                    canGoBack = pages.size > 1,
+                    isMaximized = isMaximized,
+                    onBack = { pages.removeAt(pages.lastIndex) },
+                    onOpenPage = openPage,
+                    onMinimize = onMinimize,
+                    onToggleMaximize = onToggleMaximize,
+                    onClose = onClose,
+                    windowDragArea = windowDragArea,
+                    accountEntry = {
+                        if (neteaseAccount != null) {
+                            NeteaseAccountEntry(
+                                profile = profile,
+                                onSignIn = { loginOpen = true },
+                                onSignOut = neteaseAccount::signOut,
+                            )
+                        }
+                    },
+                )
+
+                Row(Modifier.weight(1f)) {
+                    NavigationSidebar(
+                        currentPage = currentPage,
+                        onOpenPage = openPage,
+                        playlists = if (profile == null) emptyList() else playlists.items,
+                        selectedPlaylistId = if (profile == null) null else destination.playlistId,
+                        onOpenPlaylist = openPlaylist,
+                        modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
+                    )
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        if (currentPage == AppPage.Dashboard) {
+                            val history = listeningHistory?.collectAsState()?.value
+                            val currentTrack by remember(playback) {
+                                playback.state.map { it.currentTrack }.distinctUntilChanged()
+                            }.collectAsState(initial = playback.state.value.currentTrack)
+                            DashboardScreen(
+                                state = dashboard.copy(
+                                    currentTrack = if (playbackController == null) dashboard.currentTrack else currentTrack,
+                                    recentTracks = history?.entries?.take(6)?.map { it.track } ?: dashboard.recentTracks,
+                                ),
+                                onOpenHistory = { openPage(AppPage.RecentlyPlayed) },
+                                onOpenNowPlaying = openNowPlaying,
+                                songs = neteaseAccount,
+                                onPlayTrack = playRecentTrack,
+                                durationStatistics = history?.durationStatistics,
+                                genreDurations = history?.genreDurations.orEmpty(),
+                            )
+                        } else if (currentPage == AppPage.Search) {
+                            NeteaseSearchScreen(neteaseAccount as? NeteaseSearch, neteaseAccount) { track ->
+                                if (profile == null) loginOpen = true
+                                else playback.perform(PlaybackAction.PlayNeteaseTrack(track))
+                            }
+                        } else if (currentPage == AppPage.RecentlyPlayed) {
+                            val history = listeningHistory?.collectAsState()?.value ?: ListeningHistoryState()
+                            ListeningHistoryScreen(history, neteaseAccount, playRecentTrack)
+                        } else if (currentPage == AppPage.Theme) {
+                            ThemeScreen(library, ::updateLibrary, importTheme, exportTheme, themeStorageWarning)
+                        } else if (currentPage == AppPage.Settings) {
+                            AppSettingsScreen(
+                                theme = theme,
+                                usesMiSans = usesMiSans,
+                                onTheme = {
+                                    theme = it
+                                    onThemeChange(it)
+                                },
+                                playback = playback,
+                                nowPlaying = nowPlayingPreferences,
+                                onNowPlaying = updateNowPlaying,
+                                account = neteaseAccount,
+                                profile = profile,
+                                playlists = playlists,
+                                onSignIn = { loginOpen = true },
+                                onOpenAudioOutput = onOpenAudioOutput,
+                            )
+                        } else if (currentPage == AppPage.Playlists) {
+                            val selected = playlists.items.firstOrNull { it.id == destination.playlistId }
+                            if (profile != null && selected != null) {
+                                key(selected.id) { NeteasePlaylistDetailsScreen(selected, neteaseAccount, playback) }
+                            } else {
+                                NeteasePlaylistsScreen(
+                                    signedIn = profile != null,
+                                    state = playlists,
+                                    account = neteaseAccount,
+                                    onSignIn = if (neteaseAccount == null) null else { { loginOpen = true } },
+                                    onRefresh = { accountScope.launch { neteaseAccount?.refreshPlaylists() } },
+                                    onOpenPlaylist = openPlaylist,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (currentPage != AppPage.Settings) {
+                    val playbackState by playback.state.collectAsState()
+                    PlaybackBar(
+                        state = playbackState,
+                        onAction = playback::perform,
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        onOpenNowPlaying = openNowPlaying,
+                    )
                 }
             }
+            AnimatedVisibility(
+                visible = nowPlayingOpen,
+                enter = if (nowPlayingPreferences.animated) NowPlayingEntrance else EnterTransition.None,
+                exit = if (nowPlayingPreferences.animated) fadeOut(tween(190)) else ExitTransition.None,
+            ) {
+                NowPlayingScreen(
+                    playback = playback,
+                    theme = activeTheme,
+                    songs = neteaseAccount,
+                    settings = nowPlayingPreferences,
+                    updateSettings = updateNowPlaying,
+                    fullscreen = nowPlayingFullscreen,
+                    toggleFullscreen = onToggleNowPlayingFullscreen,
+                    close = {
+                        if (nowPlayingFullscreen) onToggleNowPlayingFullscreen?.invoke()
+                        nowPlayingOpen = false
+                    },
+                    minimizeWindow = onMinimize,
+                    toggleMaximizeWindow = onToggleMaximize,
+                    closeWindow = onClose,
+                    windowDragArea = windowDragArea,
+                )
+            }
+        }
+        if (loginOpen && neteaseAccount != null) {
+            NeteaseSignInDialog(neteaseAccount) { loginOpen = false }
         }
     }
 }

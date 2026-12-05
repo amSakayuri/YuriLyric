@@ -16,6 +16,14 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        exclusiveContent {
+            forRepository {
+                maven("https://jitpack.io")
+            }
+            filter {
+                includeModule("com.github.FPSMasterTeam", "Cadence")
+            }
+        }
         google {
             mavenContent {
                 includeGroupAndSubgroups("androidx")
