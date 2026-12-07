@@ -10,11 +10,13 @@ import kotlinx.coroutines.flow.update
 enum class PlaybackOrder(val label: String) {
     Sequential("列表顺序播放"),
     Shuffle("列表乱序播放"),
+    RepeatAll("列表循环"),
     RepeatOne("单曲循环");
 
     internal fun next(): PlaybackOrder = when (this) {
         Sequential -> Shuffle
-        Shuffle -> RepeatOne
+        Shuffle -> RepeatAll
+        RepeatAll -> RepeatOne
         RepeatOne -> Sequential
     }
 }

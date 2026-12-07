@@ -26,6 +26,7 @@ import yurilyric.shared.generated.resources.Res
 import yurilyric.shared.generated.resources.lucide_arrows_right
 import yurilyric.shared.generated.resources.lucide_heart
 import yurilyric.shared.generated.resources.lucide_heart_filled
+import yurilyric.shared.generated.resources.lucide_repeat
 import yurilyric.shared.generated.resources.lucide_repeat_1
 import yurilyric.shared.generated.resources.lucide_shuffle
 
@@ -66,6 +67,7 @@ internal fun PlaybackOrderIcon(order: PlaybackOrder, animated: Boolean) {
         val resource = when (mode) {
             PlaybackOrder.Sequential -> Res.drawable.lucide_arrows_right
             PlaybackOrder.Shuffle -> Res.drawable.lucide_shuffle
+            PlaybackOrder.RepeatAll -> Res.drawable.lucide_repeat
             PlaybackOrder.RepeatOne -> Res.drawable.lucide_repeat_1
         }
         Icon(painterResource(resource), contentDescription = null, modifier = Modifier.size(16.dp))

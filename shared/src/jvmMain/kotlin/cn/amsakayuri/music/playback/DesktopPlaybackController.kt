@@ -46,6 +46,8 @@ class DesktopPlaybackController(
     private val energy = MutableStateFlow(0f)
     override val audioEnergy = energy.asStateFlow()
     private val tracks = mutableListOf<NeteasePlaylistTrack>()
+    private val playedTrackIds = ArrayDeque<Long>()
+    private var historyIndex = -1
     private var loadJob: Job? = null
     private var coverJob: Job? = null
     private var generation = 0
@@ -94,10 +96,15 @@ class DesktopPlaybackController(
                 }
                 tracks.clear()
                 tracks.addAll(playlist)
+                clearPlaybackHistory()
                 startTrack(
                     index,
                     replacementQueue = queue,
-                    order = if (action.shuffle) PlaybackOrder.Shuffle else PlaybackOrder.Sequential,
+                    order = when {
+                        action.shuffle -> PlaybackOrder.Shuffle
+                        current.order == PlaybackOrder.RepeatAll -> PlaybackOrder.RepeatAll
+                        else -> PlaybackOrder.Sequential
+                    },
                 )
             }
             is PlaybackAction.PlayQueueItem -> startTrack(action.index)
@@ -111,10 +118,15 @@ class DesktopPlaybackController(
                 }
             }
             is PlaybackAction.RemoveQueueTrack -> removeTrack(action.trackId)
-            PlaybackAction.Next -> nextIndex()?.let(::startTrack)
-            PlaybackAction.Previous -> {
-                if (current.currentIndex > 0) startTrack(current.currentIndex - 1)
-                else seek(0)
+            PlaybackAction.Next -> {
+                if (!playNextFromHistory(current)) nextIndex(current)?.let(::startTrack)
+            }
+            PlaybackAction.Previous -> when {
+                current.order == PlaybackOrder.Shuffle -> playPreviousFromHistory(current.currentNeteaseTrackId)
+                current.currentIndex > 0 -> startTrack(current.currentIndex - 1)
+                current.currentIndex == 0 && current.order == PlaybackOrder.RepeatAll && tracks.size > 1 ->
+                    startTrack(tracks.lastIndex)
+                else -> seek(0)
             }
             PlaybackAction.TogglePlaying -> togglePlayback(current)
             PlaybackAction.ToggleLike -> current.currentNeteaseTrackId?.let { trackId ->
@@ -166,6 +178,8 @@ class DesktopPlaybackController(
         val wasCurrent = playback.value.currentNeteaseTrackId == trackId
         val replacementId = if (wasCurrent) playback.value.nextTrackId else null
         tracks.removeAt(index)
+        historyIndex -= (0..historyIndex).count { playedTrackIds[it] == trackId }
+        playedTrackIds.removeAll { it == trackId }
         playback.update { current ->
             current.copy(
                 queue = current.queue.toMutableList().apply { removeAt(index) },
@@ -347,7 +361,12 @@ class DesktopPlaybackController(
                 }
                 notifyOnUi(request) { playback.update { it.copy(positionMs = millis) } }
             }
-            next.setOnPlaying { notifyOnUi(request) { playback.update { it.copy(playing = true, loading = false) } } }
+            next.setOnPlaying {
+                notifyOnUi(request) {
+                    settings.currentNeteaseTrackId?.let(::recordPlayedTrack)
+                    playback.update { it.copy(playing = true, loading = false) }
+                }
+            }
             next.setOnPaused {
                 progress?.interrupt()
                 notifyOnUi(request) { playback.update { it.copy(playing = false) } }
@@ -394,26 +413,66 @@ class DesktopPlaybackController(
 
     private fun endTrack() {
         val current = playback.value
-        if (current.order == PlaybackOrder.RepeatOne && current.nextTrackId == null) {
-            onFx {
-                player?.let { restart(it); it.play() }
+        if (playNextFromHistory(current)) return
+        val next = if (current.order == PlaybackOrder.RepeatOne && current.nextTrackId == null) {
+            current.currentIndex
+        } else nextIndex(current)
+        when {
+            next == null -> playback.update {
+                it.copy(playing = false, positionMs = it.currentTrack?.durationMs ?: it.positionMs)
             }
-        } else {
-            val next = nextIndex()
-            if (next != null) startTrack(next)
-            else playback.update { it.copy(playing = false, positionMs = it.currentTrack?.durationMs ?: it.positionMs) }
+            next == current.currentIndex -> onFx { player?.let { restart(it); it.play() } }
+            else -> startTrack(next)
         }
     }
 
-    private fun nextIndex(): Int? {
-        val current = playback.value
+    private fun nextIndex(current: PlaybackState): Int? {
         val next = tracks.indexOfFirst { it.id == current.nextTrackId }
         if (next >= 0) return next
-        return if (current.order == PlaybackOrder.Shuffle) {
-            tracks.indices.filter { it != current.currentIndex }.randomOrNull()
-        } else {
-            (current.currentIndex + 1).takeIf { it in tracks.indices }
+        val following = current.currentIndex + 1
+        return when {
+            current.order == PlaybackOrder.Shuffle -> tracks.indices.filter { it != current.currentIndex }.randomOrNull()
+            following in tracks.indices -> following
+            current.order == PlaybackOrder.RepeatAll && tracks.isNotEmpty() -> 0
+            else -> null
         }
+    }
+
+    private fun playPreviousFromHistory(currentTrackId: Long?) {
+        if (!playFromHistory(historyIndex downTo 0, currentTrackId)) seek(0)
+    }
+
+    private fun playNextFromHistory(current: PlaybackState): Boolean {
+        val trackId = current.currentNeteaseTrackId ?: return false
+        if (current.order != PlaybackOrder.Shuffle || current.nextTrackId != null ||
+            playedTrackIds.getOrNull(historyIndex) != trackId
+        ) return false
+        return playFromHistory(historyIndex + 1..playedTrackIds.lastIndex, trackId)
+    }
+
+    private fun playFromHistory(indices: IntProgression, currentTrackId: Long?): Boolean {
+        for (index in indices) {
+            val trackId = playedTrackIds[index]
+            if (trackId == currentTrackId) continue
+            val trackIndex = tracks.indexOfFirst { it.id == trackId }
+            if (trackIndex < 0) continue
+            historyIndex = index
+            startTrack(trackIndex)
+            return true
+        }
+        return false
+    }
+
+    private fun recordPlayedTrack(trackId: Long) {
+        if (playedTrackIds.getOrNull(historyIndex) == trackId) return
+        while (playedTrackIds.lastIndex > historyIndex) playedTrackIds.removeLast()
+        playedTrackIds.addLast(trackId)
+        historyIndex = playedTrackIds.lastIndex
+    }
+
+    private fun clearPlaybackHistory() {
+        playedTrackIds.clear()
+        historyIndex = -1
     }
 
     private fun seek(positionMs: Long) {
@@ -463,6 +522,7 @@ class DesktopPlaybackController(
         loadJob?.cancel()
         coverJob?.cancel()
         tracks.clear()
+        clearPlaybackHistory()
         energy.value = 0f
         playback.update {
             it.copy(
