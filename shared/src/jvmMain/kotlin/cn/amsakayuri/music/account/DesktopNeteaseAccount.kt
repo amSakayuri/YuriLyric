@@ -52,8 +52,8 @@ class DesktopNeteaseAccount internal constructor(
         defaultNeteaseCredentialStore(),
     )
 
-    private class Session(val client: NeteaseMusicApi, userId: Long) {
-        val playlists = CadencePlaylistRequests(client, userId)
+    private class Session(val client: NeteaseMusicApi, val userId: Long) {
+        val playlists = CadencePlaylistRequests(client)
         val operations = Mutex()
     }
 
@@ -100,7 +100,7 @@ class DesktopNeteaseAccount internal constructor(
             active.operations.withLock {
                 synchronize(active)
                 try {
-                    val ids = withContext(Dispatchers.IO) { active.playlists.likedTracks() }
+                    val ids = withContext(Dispatchers.IO) { active.playlists.likedTracks(active.userId) }
                     sessionLock.withLock { if (session === active) liked.value = ids }
                 } catch (error: CancellationException) {
                     throw error
@@ -215,6 +215,12 @@ class DesktopNeteaseAccount internal constructor(
         return withContext(Dispatchers.IO) { client.searchPage(keyword, category, offset, limit) }
     }
 
+    override suspend fun getArtistDetails(artist: NeteaseSearchHit.Artist): NeteaseArtistDetails {
+        require(artist.id > 0) { "Invalid artist ID" }
+        val client = sessionLock.withLock { session?.client } ?: NeteaseMusicApi(http)
+        return withContext(Dispatchers.IO) { client.fetchArtistDetails(artist) }
+    }
+
     suspend fun loadTrackGenre(trackId: Long): String? {
         require(trackId > 0) { "Invalid track ID" }
         val client = sessionLock.withLock { session?.client } ?: NeteaseMusicApi(http)
@@ -227,7 +233,7 @@ class DesktopNeteaseAccount internal constructor(
         active.operations.withLock {
             check(sessionLock.withLock { session === active }) { "NetEase account session changed" }
             val ids = withContext(Dispatchers.IO) {
-                val existing = active.playlists.likedTracks()
+                val existing = active.playlists.likedTracks(active.userId)
                 val shouldLike = trackId !in existing
                 active.playlists.setLiked(trackId, shouldLike)
                 if (shouldLike) existing + trackId else existing - trackId
@@ -271,9 +277,12 @@ class DesktopNeteaseAccount internal constructor(
 
     override fun playlistTrackPages(playlistId: Long) = flow {
         require(playlistId > 0) { "Invalid playlist ID" }
-        val active = sessionLock.withLock { checkNotNull(session) { "NetEase account is signed out" } }
-        active.playlists.trackPages(playlistId).collect { page ->
-            check(sessionLock.withLock { session === active }) { "NetEase account session changed" }
+        val active = sessionLock.withLock { session }
+        val requests = active?.playlists ?: CadencePlaylistRequests(NeteaseMusicApi(http))
+        requests.trackPages(playlistId).collect { page ->
+            if (active != null) {
+                check(sessionLock.withLock { session === active }) { "NetEase account session changed" }
+            }
             emit(page)
         }
     }.flowOn(Dispatchers.IO)
@@ -311,7 +320,7 @@ class DesktopNeteaseAccount internal constructor(
     private suspend fun synchronize(active: Session) {
         if (!updatePlaylists(active) { it.copy(syncing = true, syncFailed = false) }) return
         try {
-            val items = withContext(Dispatchers.IO) { active.playlists.list() }
+            val items = withContext(Dispatchers.IO) { active.playlists.list(active.userId) }
             updatePlaylists(active) { NeteasePlaylistState(items = items) }
         } catch (error: CancellationException) {
             withContext(NonCancellable) { updatePlaylists(active) { it.copy(syncing = false) } }

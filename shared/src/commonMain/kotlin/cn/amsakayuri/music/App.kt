@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +37,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import cn.amsakayuri.music.account.NeteaseAccount
+import cn.amsakayuri.music.account.NeteasePlaylist
 import cn.amsakayuri.music.account.NeteasePlaylistState
 import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.account.NeteaseSearch
+import cn.amsakayuri.music.account.NeteaseSearchHit
 import cn.amsakayuri.music.ui.DashboardScreen
 import cn.amsakayuri.music.ui.AppSettingsScreen
 import cn.amsakayuri.music.ui.AppThemeMode
@@ -50,9 +53,10 @@ import cn.amsakayuri.music.ui.ListeningHistoryScreen
 import cn.amsakayuri.music.ui.ListeningHistoryState
 import cn.amsakayuri.music.ui.NavigationSidebar
 import cn.amsakayuri.music.ui.NeteaseAccountEntry
-import cn.amsakayuri.music.ui.NeteaseSearchScreen
+import cn.amsakayuri.music.ui.NeteaseArtistDetailsScreen
 import cn.amsakayuri.music.ui.NeteasePlaylistDetailsScreen
 import cn.amsakayuri.music.ui.NeteasePlaylistsScreen
+import cn.amsakayuri.music.ui.NeteaseSearchScreen
 import cn.amsakayuri.music.ui.NeteaseSignInDialog
 import cn.amsakayuri.music.ui.PlaybackBar
 import cn.amsakayuri.music.ui.PlaybackAction
@@ -78,7 +82,11 @@ internal enum class AppPage {
     Settings,
 }
 
-private data class Destination(val page: AppPage, val playlistId: Long? = null)
+private data class Destination(
+    val page: AppPage,
+    val playlistId: Long? = null,
+    val searchDetail: NeteaseSearchHit.Detail? = null,
+)
 
 private val NowPlayingEntrance = slideInVertically(
     animationSpec = tween(380, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
@@ -110,6 +118,7 @@ fun App(
     themeStorageWarning: String? = null,
 ) {
     val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
+    val searchState = rememberSaveableStateHolder()
     val destination = pages.last()
     val currentPage = destination.page
     fun open(destination: Destination) {
@@ -235,9 +244,30 @@ fun App(
                                 genreDurations = history?.genreDurations.orEmpty(),
                             )
                         } else if (currentPage == AppPage.Search) {
-                            NeteaseSearchScreen(neteaseAccount as? NeteaseSearch, neteaseAccount) { track ->
+                            val search = neteaseAccount as? NeteaseSearch
+                            val playTrack: (NeteasePlaylistTrack) -> Unit = { track ->
                                 if (profile == null) loginOpen = true
                                 else playback.perform(PlaybackAction.PlayNeteaseTrack(track))
+                            }
+                            when (val hit = destination.searchDetail) {
+                                is NeteaseSearchHit.Playlist -> if (neteaseAccount != null) {
+                                    key(hit.id, profile) {
+                                        NeteasePlaylistDetailsScreen(
+                                            NeteasePlaylist(hit.id, hit.name, hit.coverUrl, hit.trackCount ?: 0),
+                                            neteaseAccount,
+                                            playback,
+                                            onSignIn = if (profile == null) ({ loginOpen = true }) else null,
+                                        )
+                                    }
+                                }
+                                is NeteaseSearchHit.Artist -> if (search != null) {
+                                    key(hit.id) { NeteaseArtistDetailsScreen(hit, search, neteaseAccount, playTrack) }
+                                }
+                                null -> searchState.SaveableStateProvider(AppPage.Search.name) {
+                                    NeteaseSearchScreen(search, neteaseAccount, playTrack) {
+                                        open(Destination(AppPage.Search, searchDetail = it))
+                                    }
+                                }
                             }
                         } else if (currentPage == AppPage.RecentlyPlayed) {
                             val history = listeningHistory?.collectAsState()?.value ?: ListeningHistoryState()

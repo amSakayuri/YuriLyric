@@ -47,3 +47,24 @@ internal fun NeteaseMusicApi.searchPage(
 }
 
 private fun JsonObject.text(key: String): String? = get(key)?.takeIf { it.isJsonPrimitive }?.asString
+
+internal fun NeteaseMusicApi.fetchArtistDetails(artist: NeteaseSearchHit.Artist): NeteaseArtistDetails {
+    val response = call("/weapi/v1/artist/${artist.id}", emptyMap())
+    val root = JsonParser.parseString(response.body).asJsonObject
+    if (root.text("code") != "200") throw IOException("NetEase artist request failed")
+    val details = root["artist"] as? JsonObject ?: throw IOException("Missing NetEase artist details")
+    val aliases = (details["alias"] as? JsonArray)?.filter { it.isJsonPrimitive }?.map { it.asString }
+    val tracks = (root["hotSongs"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonObject)?.toTrack() }
+        ?.distinctBy { it.id }
+        .orEmpty()
+    return NeteaseArtistDetails(
+        artist = artist.copy(
+            name = details.text("name")?.takeIf(String::isNotBlank) ?: artist.name,
+            coverUrl = details.text("picUrl") ?: details.text("img1v1Url") ?: artist.coverUrl,
+            aliases = aliases.orEmpty().ifEmpty { artist.aliases },
+        ),
+        description = details.text("briefDesc")?.takeIf(String::isNotBlank),
+        popularTracks = tracks,
+    )
+}

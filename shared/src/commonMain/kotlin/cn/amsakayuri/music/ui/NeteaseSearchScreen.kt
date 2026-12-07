@@ -40,7 +40,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +64,7 @@ internal fun NeteaseSearchScreen(
     search: NeteaseSearch?,
     account: NeteaseAccount?,
     onPlay: (NeteasePlaylistTrack) -> Unit,
+    onOpenDetails: (NeteaseSearchHit.Detail) -> Unit,
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     var keyword by rememberSaveable { mutableStateOf("") }
@@ -73,14 +73,11 @@ internal fun NeteaseSearchScreen(
     var attempt by remember { mutableStateOf(0) }
     val response = remember(search, keyword, category, offset, attempt) { mutableStateOf<Result<NeteaseSearchPage>?>(null) }
     val page = response.value?.getOrNull()
-    val uriHandler = LocalUriHandler.current
-    var openFailed by remember { mutableStateOf(false) }
     fun submit() {
         val value = input.trim().takeIf(String::isNotEmpty) ?: return
         keyword = value
         offset = 0
         attempt++
-        openFailed = false
     }
     LaunchedEffect(response) {
         if (search == null || keyword.isBlank()) return@LaunchedEffect
@@ -120,12 +117,10 @@ internal fun NeteaseSearchScreen(
                         if (category != option) {
                             category = option
                             offset = 0
-                            openFailed = false
                         }
                     }, label = { Text(option.label) })
                 }
             }
-            if (openFailed) Text("无法打开网易云音乐页面", color = MaterialTheme.colorScheme.error)
             when {
                 search == null -> SearchMessage("网易云音乐搜索暂不可用", Modifier.weight(1f))
                 keyword.isBlank() -> SearchMessage("输入关键词搜索歌曲、歌单或歌手", Modifier.weight(1f))
@@ -147,10 +142,7 @@ internal fun NeteaseSearchScreen(
                             SearchHitRow(hit, account) {
                                 when (hit) {
                                     is NeteaseSearchHit.Song -> onPlay(hit.track)
-                                    is NeteaseSearchHit.Playlist, is NeteaseSearchHit.Artist -> {
-                                        val kind = if (hit is NeteaseSearchHit.Playlist) "playlist" else "artist"
-                                        openFailed = runCatching { uriHandler.openUri("https://music.163.com/#/$kind?id=${hit.id}") }.isFailure
-                                    }
+                                    is NeteaseSearchHit.Detail -> onOpenDetails(hit)
                                 }
                             }
                         }
@@ -176,7 +168,7 @@ private fun SearchMessage(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun SearchHitRow(hit: NeteaseSearchHit, account: NeteaseAccount?, onClick: () -> Unit) {
+internal fun SearchHitRow(hit: NeteaseSearchHit, account: NeteaseAccount?, onClick: () -> Unit) {
     val (name, detail, url) = when (hit) {
         is NeteaseSearchHit.Song -> with(hit.track) {
             Triple(title, listOf(artist, album).filter { it.isNotBlank() }.joinToString(" · "), coverUrl)
@@ -188,9 +180,14 @@ private fun SearchHitRow(hit: NeteaseSearchHit, account: NeteaseAccount?, onClic
         value = if (account != null && !url.isNullOrBlank()) account.loadTrackCover(url) else null
     }
     val song = hit is NeteaseSearchHit.Song
+    val clickLabel = when (hit) {
+        is NeteaseSearchHit.Song -> "播放"
+        is NeteaseSearchHit.Playlist -> "打开歌单"
+        is NeteaseSearchHit.Artist -> "查看歌手详情"
+    }
     Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button,
-            onClickLabel = if (song) "播放" else "在网易云音乐网页查看", onClick = onClick)
+            onClickLabel = clickLabel, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TrackArtwork(artwork, Modifier.size(38.dp), cornerRadius = 6.dp)

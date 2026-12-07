@@ -10,8 +10,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import top.fpsmaster.music.NeteaseMusicApi
 
-internal class CadencePlaylistRequests(private val client: NeteaseMusicApi, private val userId: Long) {
-    fun list(): List<NeteasePlaylist> {
+internal class CadencePlaylistRequests(private val client: NeteaseMusicApi) {
+    fun list(userId: Long): List<NeteasePlaylist> {
         val playlists = linkedMapOf<Long, NeteasePlaylist>()
         var offset = 0
         while (true) {
@@ -93,7 +93,7 @@ internal class CadencePlaylistRequests(private val client: NeteaseMusicApi, priv
         write("/weapi/playlist/remove", mapOf("ids" to "[$playlistId]"))
     }
 
-    fun likedTracks(): Set<Long> =
+    fun likedTracks(userId: Long): Set<Long> =
         request("/weapi/song/like/get", mapOf("uid" to userId.toString())).array("ids")
             ?.mapNotNull { it.takeIf { value -> value.isJsonPrimitive }?.asString?.toLongOrNull() }
             ?.toSet() ?: throw IOException("Missing NetEase liked tracks")
@@ -133,28 +133,28 @@ internal class CadencePlaylistRequests(private val client: NeteaseMusicApi, priv
         return response
     }
 
-    private fun JsonObject.string(name: String): String? =
-        get(name)?.takeIf { it.isJsonPrimitive }?.asString
-
-    private fun JsonObject.array(name: String): JsonArray? = get(name) as? JsonArray
-
-    private fun JsonObject.positiveId(): Long? = string("id")?.toLongOrNull()?.takeIf { it > 0 }
-
     private fun JsonObject.toPlaylist(): NeteasePlaylist? {
         val id = positiveId() ?: return null
         return NeteasePlaylist(id, string("name").orEmpty(), string("coverImgUrl"), string("trackCount")?.toIntOrNull()?.coerceAtLeast(0) ?: 0)
     }
+}
 
-    private fun JsonObject.toTrack(): NeteasePlaylistTrack? {
-        val id = positiveId() ?: return null
-        val artist = (array("ar") ?: array("artists"))?.mapNotNull { (it as? JsonObject)?.string("name") }
-            ?.joinToString(" / ").orEmpty()
-        val album = (get("al") ?: get("album")) as? JsonObject
-        return NeteasePlaylistTrack(
-            id, string("name").orEmpty(), artist,
-            album = album?.string("name").orEmpty(),
-            coverUrl = album?.string("picUrl"),
-            durationMs = (string("dt") ?: string("duration"))?.toLongOrNull()?.coerceAtLeast(0) ?: 0,
-        )
-    }
+private fun JsonObject.string(name: String): String? =
+    get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+private fun JsonObject.array(name: String): JsonArray? = get(name) as? JsonArray
+
+private fun JsonObject.positiveId(): Long? = string("id")?.toLongOrNull()?.takeIf { it > 0 }
+
+internal fun JsonObject.toTrack(): NeteasePlaylistTrack? {
+    val id = positiveId() ?: return null
+    val artist = (array("ar") ?: array("artists"))?.mapNotNull { (it as? JsonObject)?.string("name") }
+        ?.joinToString(" / ").orEmpty()
+    val album = (get("al") ?: get("album")) as? JsonObject
+    return NeteasePlaylistTrack(
+        id, string("name").orEmpty(), artist,
+        album = album?.string("name").orEmpty(),
+        coverUrl = album?.string("picUrl"),
+        durationMs = (string("dt") ?: string("duration"))?.toLongOrNull()?.coerceAtLeast(0) ?: 0,
+    )
 }

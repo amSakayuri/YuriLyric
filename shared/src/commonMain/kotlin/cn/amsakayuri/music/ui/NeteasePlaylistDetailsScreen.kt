@@ -76,6 +76,7 @@ internal fun NeteasePlaylistDetailsScreen(
     playlist: NeteasePlaylist,
     account: NeteaseAccount,
     playback: PlaybackController,
+    onSignIn: (() -> Unit)? = null,
 ) {
     var current by remember(playlist.id) { mutableStateOf(playlist) }
     val loadedTracks = remember(playlist.id) { mutableStateListOf<NeteasePlaylistTrack>() }
@@ -126,6 +127,10 @@ internal fun NeteasePlaylistDetailsScreen(
     }
     val tracks = loadedTracks.toList()
     fun playPlaylist(shuffle: Boolean, startTrackId: Long? = null, startCover: ImageBitmap? = null) {
+        if (onSignIn != null) {
+            onSignIn()
+            return
+        }
         val command = PlaybackAction.PlayNeteasePlaylist(tracks, shuffle, startTrackId, startCover)
         if (complete) playback.perform(command)
         else if (loading) pendingPlay = command
@@ -240,7 +245,11 @@ internal fun NeteasePlaylistDetailsScreen(
                     liked = track.id in likedTracks,
                     onPlay = { artwork -> playPlaylist(shuffle = false, startTrackId = track.id, startCover = artwork) },
                     onPause = { playback.perform(PlaybackAction.TogglePlaying) },
-                    onToggleLike = {
+                    onToggleLike = like@{
+                        if (onSignIn != null) {
+                            onSignIn()
+                            return@like
+                        }
                         scope.launch {
                             likeError = false
                             try {
