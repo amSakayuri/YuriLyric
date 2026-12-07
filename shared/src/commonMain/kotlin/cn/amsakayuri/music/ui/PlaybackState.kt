@@ -61,6 +61,10 @@ data class PlaybackState(
 ) {
     val currentTrack: DashboardTrack? get() = queue.getOrNull(currentIndex)
     val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed)
+    internal val audibleVolume: Float get() = if (muted) 0f else volume.coerceIn(0f, 1f)
+
+    internal fun adjustedVolume(delta: Float): Float? =
+        (audibleVolume + delta).coerceIn(0f, 1f).takeUnless { it == audibleVolume }
 }
 
 sealed interface PlaybackAction {
@@ -76,6 +80,7 @@ sealed interface PlaybackAction {
     data class SetMuted(val muted: Boolean) : PlaybackAction
     data class Seek(val positionMs: Long) : PlaybackAction
     data class SetVolume(val volume: Float) : PlaybackAction
+    data class AdjustVolume(val delta: Float) : PlaybackAction
     data class PlayQueueItem(val index: Int) : PlaybackAction
     data class MoveQueueTrack(val trackId: Long, val targetId: Long) : PlaybackAction
     data class PlayNext(val trackId: Long) : PlaybackAction
@@ -115,6 +120,8 @@ internal class IdlePlaybackController : PlaybackController {
                     else -> current.copy(muted = !current.muted)
                 }
                 is PlaybackAction.SetVolume -> current.copy(volume = action.volume.coerceIn(0f, 1f), muted = false)
+                is PlaybackAction.AdjustVolume -> current.adjustedVolume(action.delta)
+                    ?.let { current.copy(volume = it, muted = false) } ?: current
                 is PlaybackAction.SetMuted -> current.copy(muted = action.muted)
                 else -> current
             }

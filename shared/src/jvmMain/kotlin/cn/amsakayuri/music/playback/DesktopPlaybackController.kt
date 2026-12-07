@@ -151,6 +151,7 @@ class DesktopPlaybackController(
                 changeVolume(volume, current.volume != 0f && !current.muted)
             }
             is PlaybackAction.SetVolume -> changeVolume(action.volume.coerceIn(0f, 1f), muted = false)
+            is PlaybackAction.AdjustVolume -> current.adjustedVolume(action.delta)?.let { changeVolume(it, muted = false) }
             is PlaybackAction.SetMuted -> changeVolume(current.volume, muted = action.muted)
             is PlaybackAction.Seek -> seek(action.positionMs)
         }
