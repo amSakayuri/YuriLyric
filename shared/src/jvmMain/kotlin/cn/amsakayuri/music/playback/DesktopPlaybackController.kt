@@ -37,15 +37,21 @@ class DesktopPlaybackController(
     private val account: DesktopNeteaseAccount,
     private val listeningHistory: DesktopListeningHistory? = null,
     preferences: PlaybackPreferences = PlaybackPreferences(),
+    resume: PlaybackResume? = null,
 ) : PlaybackController {
     private val playback = MutableStateFlow(PlaybackState(
         order = preferences.order, volume = preferences.volume, muted = preferences.muted,
         quality = preferences.quality, speed = preferences.speed,
+        queue = resume?.let { listOf(it.track.presentation()) }.orEmpty(),
+        currentIndex = if (resume == null) -1 else 0,
+        currentNeteaseTrackId = resume?.track?.id,
+        positionMs = resume?.positionMs ?: 0,
     ))
     override val state = playback.asStateFlow()
     private val energy = MutableStateFlow(0f)
     override val audioEnergy = energy.asStateFlow()
-    private val tracks = mutableListOf<NeteasePlaylistTrack>()
+    private val tracks = listOfNotNull(resume?.track).toMutableList()
+    private var resumePending = resume != null
     private val playedTrackIds = ArrayDeque<Long>()
     private var historyIndex = -1
     private var loadJob: Job? = null
@@ -58,14 +64,17 @@ class DesktopPlaybackController(
     private var playerFile: File? = null // JavaFX thread only.
 
     init {
+        resume?.let { loadCover(it.track, generation) }
         scope.launch {
             account.likedTrackIds.collect { ids ->
                 playback.update { it.copy(liked = it.currentNeteaseTrackId in ids) }
             }
         }
         scope.launch {
+            var signedIn = account.profile.value != null
             account.profile.collect {
-                if (it == null && tracks.isNotEmpty()) clearQueue()
+                if (signedIn && it == null && tracks.isNotEmpty()) clearQueue()
+                signedIn = it != null
             }
         }
     }
@@ -226,8 +235,10 @@ class DesktopPlaybackController(
         index: Int,
         replacementQueue: List<DashboardTrack>? = null,
         order: PlaybackOrder? = null,
+        initialPositionMs: Long = 0,
     ) {
         val track = tracks.getOrNull(index) ?: return
+        resumePending = false
         val request = ++generation
         loadJob?.cancel()
         coverJob?.cancel()
@@ -237,20 +248,12 @@ class DesktopPlaybackController(
             it.copy(
                 queue = replacementQueue ?: it.queue,
                 order = order ?: it.order,
-                currentIndex = index, currentNeteaseTrackId = track.id, positionMs = 0,
+                currentIndex = index, currentNeteaseTrackId = track.id, positionMs = initialPositionMs,
                 playing = false, loading = true, error = null, liked = track.id in account.likedTrackIds.value,
                 nextTrackId = it.nextTrackId.takeUnless { replacementQueue != null || it == track.id },
             )
         }
-        val artworkUrl = track.coverUrl
-        if (artworkUrl != null && playback.value.currentTrack?.artwork == null) {
-            coverJob = scope.launch {
-                val cover = account.loadTrackCover(artworkUrl) ?: return@launch
-                if (generation == request) {
-                    updateCurrentTrack { it.copy(artwork = cover) }
-                }
-            }
-        }
+        loadCover(track, request)
         loadJob = scope.launch {
             var pendingFile: File? = null
             try {
@@ -262,7 +265,7 @@ class DesktopPlaybackController(
                 val settings = playback.value
                 val file = pendingFile
                 val fps = spectrumFps
-                onFx { attach(localUri, file, request, settings, fps) }
+                onFx { attach(localUri, file, request, settings, fps, initialPositionMs) }
                 pendingFile = null
             } catch (error: CancellationException) {
                 throw error
@@ -271,6 +274,15 @@ class DesktopPlaybackController(
             } finally {
                 pendingFile?.delete()
             }
+        }
+    }
+
+    private fun loadCover(track: NeteasePlaylistTrack, request: Int) {
+        val url = track.coverUrl ?: return
+        if (playback.value.currentTrack?.artwork != null) return
+        coverJob = scope.launch {
+            val cover = account.loadTrackCover(url) ?: return@launch
+            if (generation == request) updateCurrentTrack { it.copy(artwork = cover) }
         }
     }
 
@@ -332,7 +344,7 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun attach(uri: String, file: File?, request: Int, settings: PlaybackState, fps: Int?) {
+    private fun attach(uri: String, file: File?, request: Int, settings: PlaybackState, fps: Int?, initialPositionMs: Long) {
         playerFile = file
         try {
             val media = Media(uri)
@@ -347,11 +359,19 @@ class DesktopPlaybackController(
             next.isMute = preferences.muted
             next.rate = preferences.speed.rate
             next.setOnReady {
-                notifyOnUi(request) {
-                    val duration = next.totalDuration.toMillis()
-                    if (duration.isFinite() && duration > 0) updateCurrentTrack { it.copy(durationMs = duration.toLong()) }
-                    playback.update { it.copy(loading = false) }
+                val duration = next.totalDuration.toMillis()
+                val start = initialPositionMs.takeIf { !duration.isFinite() || it < duration } ?: 0
+                if (initialPositionMs > 0) {
+                    progress?.seek(start, System.nanoTime())
+                    next.seek(Duration.millis(start.toDouble()))
                 }
+                notifyOnUi(request) {
+                    if (duration.isFinite() && duration > 0) updateCurrentTrack { it.copy(durationMs = duration.toLong()) }
+                    playback.update {
+                        it.copy(loading = false, positionMs = if (initialPositionMs > 0) start else it.positionMs)
+                    }
+                }
+                if (initialPositionMs > 0) next.play()
             }
             next.currentTimeProperty().addListener { _, _, time ->
                 val millis = time.toMillis().toLong().coerceAtLeast(0)
@@ -376,7 +396,7 @@ class DesktopPlaybackController(
             next.setOnEndOfMedia { notifyOnUi(request) { endTrack() } }
             next.setOnError { mediaFailed(request) }
             media.setOnError { mediaFailed(request) }
-            next.play()
+            if (initialPositionMs == 0L) next.play()
         } catch (_: Exception) {
             mediaFailed(request)
         }
@@ -396,8 +416,8 @@ class DesktopPlaybackController(
     private fun togglePlayback(current: PlaybackState) {
         val track = current.currentTrack ?: return
         if (current.loading) return
-        if (current.error == "无法播放这首歌曲") {
-            startTrack(current.currentIndex)
+        if (resumePending || current.error == "无法播放这首歌曲") {
+            startTrack(current.currentIndex, initialPositionMs = current.positionMs)
             return
         }
         onFx {
@@ -477,6 +497,10 @@ class DesktopPlaybackController(
     }
 
     private fun seek(positionMs: Long) {
+        if (resumePending) {
+            playback.update { it.copy(positionMs = positionMs.coerceAtLeast(0)) }
+            return
+        }
         if (fxStarted) onFx {
             listeningProgress?.seek(positionMs, System.nanoTime())
             player?.seek(Duration.millis(positionMs.toDouble()))
@@ -519,6 +543,7 @@ class DesktopPlaybackController(
     }
 
     private fun clearQueue() {
+        resumePending = false
         generation++
         loadJob?.cancel()
         coverJob?.cancel()
@@ -533,6 +558,15 @@ class DesktopPlaybackController(
             )
         }
         if (fxStarted) onFx(::disposePlayer)
+    }
+
+    fun resumeSnapshot(): PlaybackResume? {
+        val current = playback.value
+        val track = tracks.getOrNull(current.currentIndex) ?: return null
+        return PlaybackResume(
+            track.copy(durationMs = current.currentTrack?.durationMs ?: track.durationMs),
+            current.positionMs,
+        )
     }
 
     fun close() {

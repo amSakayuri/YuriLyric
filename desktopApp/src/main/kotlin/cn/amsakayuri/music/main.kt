@@ -23,6 +23,7 @@ import cn.amsakayuri.music.playback.DesktopPlaybackController
 import cn.amsakayuri.music.playback.DesktopAppPreferences
 import cn.amsakayuri.music.playback.DesktopListeningHistory
 import cn.amsakayuri.music.playback.DesktopNowPlayingPreferences
+import cn.amsakayuri.music.playback.DesktopPlaybackResumeStore
 import cn.amsakayuri.music.ui.DesktopThemeStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -43,7 +44,11 @@ fun main() = application {
     val listeningHistory = remember { DesktopListeningHistory(resolveGenre = neteaseAccount::loadTrackGenre) }
     val settings = remember { DesktopAppPreferences() }
     val initialTheme = remember { settings.loadTheme() }
-    val playback = remember { DesktopPlaybackController(appScope, neteaseAccount, listeningHistory, settings.loadPlayback()) }
+    val resumeStore = remember { DesktopPlaybackResumeStore() }
+    val initialResume = remember(resumeStore) { resumeStore.load() }
+    val playback = remember {
+        DesktopPlaybackController(appScope, neteaseAccount, listeningHistory, settings.loadPlayback(), initialResume)
+    }
     val preferences = remember { DesktopNowPlayingPreferences() }
     val initialPreferences = remember { preferences.load() }
     val themeStore = remember { DesktopThemeStore(applicationDirectory()) }
@@ -56,6 +61,8 @@ fun main() = application {
     }
     DisposableEffect(playback, listeningHistory) {
         onDispose {
+            val resume = playback.resumeSnapshot()
+            if (resume != initialResume) resumeStore.save(resume)
             settings.savePlayback(playback.state.value.preferences)
             playback.close()
             listeningHistory.close()
