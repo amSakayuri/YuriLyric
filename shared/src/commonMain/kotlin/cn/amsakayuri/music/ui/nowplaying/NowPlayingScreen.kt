@@ -226,7 +226,11 @@ internal fun NowPlayingScreen(
                             Row(stage, horizontalArrangement = Arrangement.spacedBy(horizontalInset + 10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.weight(.89f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                    AlbumStage(track, artwork, artworkLimit, status, settings.animated, compact = false)
+                                    if (pane == Pane.Settings) {
+                                        NowPlayingLyricPreview(settings, Modifier.fillMaxWidth())
+                                    } else {
+                                        AlbumStage(track, artwork, artworkLimit, status, settings.animated, compact = false)
+                                    }
                                 }
                                 content(Modifier.weight(1.11f).fillMaxHeight().padding(top = if (pane == Pane.Lyrics) 0.dp else 6.dp))
                             }
@@ -238,6 +242,8 @@ internal fun NowPlayingScreen(
                                     } else {
                                         AlbumStage(track, artwork, artworkLimit, status, settings.animated, compact = true)
                                     }
+                                } else if (pane == Pane.Settings) {
+                                    NowPlayingLyricPreview(settings, Modifier.weight(.65f).fillMaxWidth())
                                 }
                                 content(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp))
                             }

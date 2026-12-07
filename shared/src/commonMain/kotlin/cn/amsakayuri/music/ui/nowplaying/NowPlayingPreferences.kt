@@ -11,6 +11,10 @@ enum class LyricTypeface(val label: String) {
     Sans("无衬线"), Serif("衬线"), Mono("等宽"),
 }
 
+enum class LyricFontWeight(val label: String) {
+    Regular("常规"), Bold("加粗"),
+}
+
 enum class LyricAlignment(val label: String) {
     Leading("靠左"), Center("居中"), Trailing("靠右"),
 }
@@ -33,4 +37,5 @@ data class NowPlayingPreferences(
     val romanization: Boolean = true,
     val harmony: Boolean = true,
     val wordTiming: Boolean = true,
+    val fontWeight: LyricFontWeight = LyricFontWeight.Bold,
 )

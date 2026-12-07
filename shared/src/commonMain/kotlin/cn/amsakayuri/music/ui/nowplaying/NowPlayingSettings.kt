@@ -59,6 +59,7 @@ internal fun BackgroundSettings(settings: NowPlayingPreferences, update: (NowPla
 @Composable
 internal fun LyricSettings(settings: NowPlayingPreferences, update: (NowPlayingPreferences) -> Unit) {
     SettingChoice("字体", settings.typeface, LyricTypeface.entries, { it.label }) { update(settings.copy(typeface = it)) }
+    SettingChoice("字重", settings.fontWeight, LyricFontWeight.entries, { it.label }) { update(settings.copy(fontWeight = it)) }
     SettingSlider("字号", settings.fontSize, 18..56, " sp") { update(settings.copy(fontSize = it)) }
     SettingSlider("行间距", settings.spacing, 4..48, " dp") { update(settings.copy(spacing = it)) }
     SettingColor("文字颜色", settings.lyricRgb, Modifier.fillMaxWidth()) { update(settings.copy(lyricRgb = it)) }

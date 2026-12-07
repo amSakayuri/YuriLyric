@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,14 +66,74 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.amsakayuri.music.account.LyricVoice
 import cn.amsakayuri.music.account.SyncedLyricLine
+import cn.amsakayuri.music.account.SyncedLyricWord
 import cn.amsakayuri.music.ui.themeColor
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import org.jetbrains.compose.resources.Font
+import yurilyric.shared.generated.resources.Res
+import yurilyric.shared.generated.resources.lxgw_wen_kai_mono_regular
+import yurilyric.shared.generated.resources.noto_serif_cjk_sc_regular
 
 internal sealed interface LyricResult {
     data object Loading : LyricResult
     data object Failed : LyricResult
     data class Ready(val lines: List<SyncedLyricLine>) : LyricResult
+}
+
+private val previewLyrics = listOf(
+    SyncedLyricLine(
+        startMs = 0,
+        durationMs = 3_000,
+        text = "微光落在肩上",
+        words = listOf(SyncedLyricWord(0, 1_000, "微光"), SyncedLyricWord(1_000, 1_000, "落在"), SyncedLyricWord(2_000, 1_000, "肩上")),
+        translation = "Soft light falls on my shoulders",
+        romanization = "Wēiguāng luò zài jiān shàng",
+        voice = LyricVoice.Lead,
+    ),
+    SyncedLyricLine(0, 3_000, "轻轻地", emptyList(), null, null, LyricVoice.Harmony),
+    SyncedLyricLine(3_000, 3_000, "风带我去远方", emptyList(), null, null, LyricVoice.Lead),
+)
+
+@Composable
+internal fun NowPlayingLyricPreview(settings: NowPlayingPreferences, modifier: Modifier = Modifier) {
+    val fontFamily = lyricFontFamily(settings.typeface)
+    val spacing = settings.spacing.dp
+    val highlightPadding = minOf(spacing / 2, 6.dp)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            Text(
+                "示例歌词",
+                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(spacing - highlightPadding * 2)) {
+                for (line in previewLyrics) {
+                    if (line.voice == LyricVoice.Harmony && !settings.harmony) continue
+                    LyricRow(
+                        line = line,
+                        active = line.startMs == 0L,
+                        browsing = false,
+                        distant = false,
+                        settings = settings,
+                        size = settings.fontSize,
+                        fontFamily = fontFamily,
+                        highlightPadding = highlightPadding,
+                        position = { 1_400L },
+                        seek = null,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun lyricFontFamily(typeface: LyricTypeface): FontFamily = when (typeface) {
+    LyricTypeface.Sans -> FontFamily.SansSerif
+    LyricTypeface.Serif -> FontFamily(Font(Res.font.noto_serif_cjk_sc_regular))
+    LyricTypeface.Mono -> FontFamily(Font(Res.font.lxgw_wen_kai_mono_regular))
 }
 
 @Composable
@@ -122,6 +184,7 @@ internal fun NowPlayingLyrics(
         return
     }
 
+    val fontFamily = lyricFontFamily(settings.typeface)
     val list = rememberLazyListState()
     val offset = settings.offsetMs.toLong()
     val current by remember(visible, offset, position) {
@@ -181,6 +244,7 @@ internal fun NowPlayingLyrics(
                     line, active, browsing,
                     distant = current >= 0 && abs(index - current) > 2,
                     settings, textSize,
+                    fontFamily = fontFamily,
                     highlightPadding = highlightPadding,
                     position = { position() + offset },
                     seek = seek?.let { { it((line.startMs - offset).coerceAtLeast(0)) } },
@@ -231,6 +295,7 @@ private fun LyricRow(
     distant: Boolean,
     settings: NowPlayingPreferences,
     size: Int,
+    fontFamily: FontFamily,
     highlightPadding: Dp,
     position: () -> Long,
     seek: (() -> Unit)?,
@@ -239,11 +304,6 @@ private fun LyricRow(
     val alpha by animateFloatAsState(if (active) 1f else if (browsing) .78f else if (distant) .34f else .57f, tween(duration))
     val lift by animateFloatAsState(if (active) 0f else 3f, tween(duration))
     val scale by animateFloatAsState(if (active || browsing) 1f else .975f, tween(duration))
-    val font = when (settings.typeface) {
-        LyricTypeface.Sans -> FontFamily.SansSerif
-        LyricTypeface.Serif -> FontFamily.Serif
-        LyricTypeface.Mono -> FontFamily.Monospace
-    }
     val align = when {
         settings.alignment == LyricAlignment.Center -> TextAlign.Center
         settings.alignment == LyricAlignment.Trailing || line.voice == LyricVoice.Reply -> TextAlign.End
@@ -251,6 +311,11 @@ private fun LyricRow(
     }
     val color = themeColor(settings.lyricRgb)
     val textSize = if (line.voice == LyricVoice.Harmony) (size * .68f).toInt() else size
+    val fontWeight = when {
+        settings.fontWeight == LyricFontWeight.Regular -> FontWeight.Normal
+        line.voice == LyricVoice.Harmony -> FontWeight.Medium
+        else -> FontWeight.Bold
+    }
     val text = if (active && settings.wordTiming && line.words.isNotEmpty()) {
         val time = position()
         buildAnnotatedString {
@@ -300,8 +365,8 @@ private fun LyricRow(
         }.then(softening).padding(vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text, Modifier.fillMaxWidth(), color = color, fontFamily = font, fontSize = textSize.sp,
-            fontWeight = if (line.voice == LyricVoice.Harmony) FontWeight.Medium else FontWeight.Bold,
+        Text(text, Modifier.fillMaxWidth(), color = color, fontFamily = fontFamily, fontSize = textSize.sp,
+            fontWeight = fontWeight,
             lineHeight = (textSize * 1.24f).sp, textAlign = align)
         val supporting = listOfNotNull(
             line.translation.takeIf { settings.translation },
@@ -309,7 +374,7 @@ private fun LyricRow(
         )
         for (variant in supporting) {
             Text(variant, Modifier.fillMaxWidth(), color = color.copy(alpha = .72f),
-                fontFamily = font, fontSize = (size * .48f).coerceIn(12f, 21f).sp, textAlign = align)
+                fontFamily = fontFamily, fontSize = (size * .48f).coerceIn(12f, 21f).sp, textAlign = align)
         }
     }
 }
