@@ -18,7 +18,7 @@ dependencies {
 }
 
 val appName = "YuriLyric"
-val appVersion = "1.0.0"
+val appVersion = "1.1.0"
 
 compose.desktop {
     application {
