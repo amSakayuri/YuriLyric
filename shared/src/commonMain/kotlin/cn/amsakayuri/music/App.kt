@@ -51,6 +51,8 @@ import cn.amsakayuri.music.ui.IdlePlaybackController
 import cn.amsakayuri.music.ui.ImmersiveColorRole
 import cn.amsakayuri.music.ui.ListeningHistoryScreen
 import cn.amsakayuri.music.ui.ListeningHistoryState
+import cn.amsakayuri.music.ui.LocalMusicLibrary
+import cn.amsakayuri.music.ui.LocalMusicScreen
 import cn.amsakayuri.music.ui.NavigationSidebar
 import cn.amsakayuri.music.ui.NeteaseAccountEntry
 import cn.amsakayuri.music.ui.NeteaseArtistDetailsScreen
@@ -77,6 +79,7 @@ internal enum class AppPage {
     Dashboard,
     Search,
     Playlists,
+    LocalPlaylists,
     RecentlyPlayed,
     Theme,
     Settings,
@@ -116,6 +119,8 @@ fun App(
     importTheme: (() -> PlayerTheme?)? = null,
     exportTheme: ((PlayerTheme) -> Boolean)? = null,
     themeStorageWarning: String? = null,
+    localMusicLibrary: LocalMusicLibrary? = null,
+    chooseLocalMusicDirectory: (String?) -> String? = { null },
 ) {
     val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
     val searchState = rememberSaveableStateHolder()
@@ -269,6 +274,8 @@ fun App(
                                     }
                                 }
                             }
+                        } else if (currentPage == AppPage.LocalPlaylists && localMusicLibrary != null) {
+                            LocalMusicScreen(localMusicLibrary, chooseLocalMusicDirectory, playback::perform)
                         } else if (currentPage == AppPage.RecentlyPlayed) {
                             val history = listeningHistory?.collectAsState()?.value ?: ListeningHistoryState()
                             ListeningHistoryScreen(history, neteaseAccount, playRecentTrack)

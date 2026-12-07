@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import cn.amsakayuri.music.account.DesktopNeteaseAccount
 import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.ui.DashboardTrack
+import cn.amsakayuri.music.ui.LocalMusicTrack
 import cn.amsakayuri.music.ui.PlaybackAction
 import cn.amsakayuri.music.ui.PlaybackController
 import cn.amsakayuri.music.ui.PlaybackOrder
@@ -40,19 +41,26 @@ class DesktopPlaybackController(
     preferences: PlaybackPreferences = PlaybackPreferences(),
     resume: PlaybackResume? = null,
 ) : PlaybackController {
+    private data class QueueTrack(val display: DashboardTrack, val local: LocalMusicTrack? = null) {
+        val id: Long get() = checkNotNull(display.queueId)
+    }
+
+    private val restoredTrack = resume?.localTrack?.let { local ->
+        QueueTrack(DashboardTrack(local.title, "", durationMs = resume.localDurationMs, queueId = -1), local)
+    } ?: resume?.track?.let { QueueTrack(it.presentation()) }
     private val playback = MutableStateFlow(PlaybackState(
         order = preferences.order, volume = preferences.volume, muted = preferences.muted,
         quality = preferences.quality, speed = preferences.speed,
-        queue = resume?.let { listOf(it.track.presentation()) }.orEmpty(),
-        currentIndex = if (resume == null) -1 else 0,
-        currentNeteaseTrackId = resume?.track?.id,
+        queue = listOfNotNull(restoredTrack?.display),
+        currentIndex = if (restoredTrack == null) -1 else 0,
+        currentNeteaseTrackId = restoredTrack?.display?.neteaseId,
         positionMs = resume?.positionMs ?: 0,
     ))
     override val state = playback.asStateFlow()
     private val energy = MutableStateFlow(0f)
     override val audioEnergy = energy.asStateFlow()
-    private val tracks = listOfNotNull(resume?.track).toMutableList()
-    private var resumePending = resume != null
+    private val tracks = listOfNotNull(restoredTrack).toMutableList()
+    private var resumePending = restoredTrack != null
     private var playOnLoad = true
     private val playedTrackIds = ArrayDeque<Long>()
     private var historyIndex = -1
@@ -66,7 +74,7 @@ class DesktopPlaybackController(
     private var playerFile: File? = null // JavaFX thread only.
 
     init {
-        resume?.let { loadCover(it.track, generation) }
+        restoredTrack?.let { loadCover(it.display.coverUrl, generation) }
         scope.launch {
             account.likedTrackIds.collect { ids ->
                 playback.update { it.copy(liked = it.currentNeteaseTrackId in ids) }
@@ -75,7 +83,7 @@ class DesktopPlaybackController(
         scope.launch {
             var signedIn = account.profile.value != null
             account.profile.collect {
-                if (signedIn && it == null && tracks.isNotEmpty()) clearQueue()
+                if (signedIn && it == null && tracks.any { it.display.neteaseId != null }) clearQueue()
                 signedIn = it != null
             }
         }
@@ -88,8 +96,9 @@ class DesktopPlaybackController(
                 var index = tracks.indexOfFirst { it.id == action.track.id }
                 if (index < 0) {
                     index = tracks.size
-                    tracks.add(action.track)
-                    playback.update { it.copy(queue = it.queue + action.track.presentation(action.cover)) }
+                    val display = action.track.presentation(action.cover)
+                    tracks.add(QueueTrack(display))
+                    playback.update { it.copy(queue = it.queue + display) }
                 }
                 startTrack(index)
             }
@@ -102,21 +111,20 @@ class DesktopPlaybackController(
                     else -> 0
                 }
                 if (index < 0) return
-                val queue = playlist.map { track ->
-                    track.presentation(action.startCover.takeIf { track.id == action.startTrackId })
-                }
-                tracks.clear()
-                tracks.addAll(playlist)
-                clearPlaybackHistory()
-                startTrack(
-                    index,
-                    replacementQueue = queue,
-                    order = when {
-                        action.shuffle -> PlaybackOrder.Shuffle
-                        current.order == PlaybackOrder.RepeatAll -> PlaybackOrder.RepeatAll
-                        else -> PlaybackOrder.Sequential
+                replaceQueue(
+                    playlist.map { track ->
+                        QueueTrack(track.presentation(action.startCover.takeIf { track.id == action.startTrackId }))
                     },
+                    index,
+                    action.shuffle,
                 )
+            }
+            is PlaybackAction.PlayLocalPlaylist -> {
+                if (action.startIndex !in action.tracks.indices) return
+                val queue = action.tracks.mapIndexed { index, track ->
+                    QueueTrack(DashboardTrack(track.title, "", queueId = -index.toLong() - 1), track)
+                }
+                replaceQueue(queue, action.startIndex, shuffle = false)
             }
             is PlaybackAction.PlayQueueItem -> startTrack(action.index)
             is PlaybackAction.MoveQueueTrack -> moveTrack(action.trackId, action.targetId)
@@ -133,7 +141,7 @@ class DesktopPlaybackController(
                 if (!playNextFromHistory(current)) nextIndex(current)?.let(::startTrack)
             }
             PlaybackAction.Previous -> when {
-                current.order == PlaybackOrder.Shuffle -> playPreviousFromHistory(current.currentNeteaseTrackId)
+                current.order == PlaybackOrder.Shuffle -> playPreviousFromHistory(current.currentTrack?.queueId)
                 current.currentIndex > 0 -> startTrack(current.currentIndex - 1)
                 current.currentIndex == 0 && current.order == PlaybackOrder.RepeatAll && tracks.size > 1 ->
                     startTrack(tracks.lastIndex)
@@ -168,6 +176,18 @@ class DesktopPlaybackController(
         }
     }
 
+    private fun replaceQueue(queue: List<QueueTrack>, index: Int, shuffle: Boolean) {
+        tracks.clear()
+        tracks.addAll(queue)
+        clearPlaybackHistory()
+        val order = when {
+            shuffle -> PlaybackOrder.Shuffle
+            playback.value.order == PlaybackOrder.RepeatAll -> PlaybackOrder.RepeatAll
+            else -> PlaybackOrder.Sequential
+        }
+        startTrack(index, replacementQueue = queue.map { it.display }, order = order)
+    }
+
     private fun moveTrack(trackId: Long, targetId: Long) {
         val from = tracks.indexOfFirst { it.id == trackId }
         val to = tracks.indexOfFirst { it.id == targetId }
@@ -176,7 +196,7 @@ class DesktopPlaybackController(
         playback.update { current ->
             val queue = current.queue.toMutableList()
             queue.add(to, queue.removeAt(from))
-            current.copy(queue = queue, currentIndex = tracks.indexOfFirst { it.id == current.currentNeteaseTrackId })
+            current.copy(queue = queue, currentIndex = tracks.indexOfFirst { it.id == current.currentTrack?.queueId })
         }
     }
 
@@ -187,7 +207,7 @@ class DesktopPlaybackController(
             clearQueue()
             return
         }
-        val wasCurrent = playback.value.currentNeteaseTrackId == trackId
+        val wasCurrent = playback.value.currentTrack?.queueId == trackId
         val replacementId = if (wasCurrent) playback.value.nextTrackId else null
         tracks.removeAt(index)
         historyIndex -= (0..historyIndex).count { playedTrackIds[it] == trackId }
@@ -195,7 +215,7 @@ class DesktopPlaybackController(
         playback.update { current ->
             current.copy(
                 queue = current.queue.toMutableList().apply { removeAt(index) },
-                currentIndex = tracks.indexOfFirst { it.id == current.currentNeteaseTrackId },
+                currentIndex = tracks.indexOfFirst { it.id == current.currentTrack?.queueId },
                 currentNeteaseTrackId = current.currentNeteaseTrackId.takeUnless { wasCurrent },
                 nextTrackId = current.nextTrackId.takeUnless { it == trackId },
             )
@@ -253,28 +273,31 @@ class DesktopPlaybackController(
             it.copy(
                 queue = replacementQueue ?: it.queue,
                 order = order ?: it.order,
-                currentIndex = index, currentNeteaseTrackId = track.id, positionMs = initialPositionMs,
-                playing = false, loading = true, error = null, liked = track.id in account.likedTrackIds.value,
+                currentIndex = index, currentNeteaseTrackId = track.display.neteaseId, positionMs = initialPositionMs,
+                playing = false, loading = true, error = null, liked = track.display.neteaseId in account.likedTrackIds.value,
                 loadedQuality = null,
                 nextTrackId = it.nextTrackId.takeUnless { replacementQueue != null || it == track.id },
             )
         }
-        loadCover(track, request)
+        loadCover(track.display.coverUrl, request)
         loadJob = scope.launch {
             try {
-                for (index in qualityCeiling.ordinal downTo 0) {
-                    val quality = PlaybackQuality.entries[index]
-                    val uri = account.resolvePlaybackUrl(track.id, quality) ?: continue
+                val localUri = track.local?.let { File(it.path).toURI().toString() }
+                val qualities = if (localUri != null) listOf(null)
+                    else PlaybackQuality.entries.subList(0, qualityCeiling.ordinal + 1).asReversed()
+                for (quality in qualities) {
+                    val uri = if (quality == null) checkNotNull(localUri)
+                        else account.resolvePlaybackUrl(track.id, quality) ?: continue
                     var pendingFile: File? = null
                     try {
-                        val localUri = withContext(Dispatchers.IO) {
+                        val playableUri = withContext(Dispatchers.IO) {
                             prepareAudio(uri) { pendingFile = it }
                         }
                         if (generation != request) return@launch
                         val settings = playback.value
                         val file = pendingFile
                         val fps = spectrumFps
-                        onFx { attach(localUri, file, request, settings, fps, initialPositionMs, playWhenReady, quality) }
+                        onFx { attach(playableUri, file, request, settings, fps, initialPositionMs, playWhenReady, quality) }
                         pendingFile = null
                         return@launch
                     } catch (error: CancellationException) {
@@ -294,9 +317,8 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun loadCover(track: NeteasePlaylistTrack, request: Int) {
-        val url = track.coverUrl ?: return
-        if (playback.value.currentTrack?.artwork != null) return
+    private fun loadCover(url: String?, request: Int) {
+        if (url == null || playback.value.currentTrack?.artwork != null) return
         coverJob = scope.launch {
             val cover = account.loadTrackCover(url) ?: return@launch
             if (generation == request) updateCurrentTrack { it.copy(artwork = cover) }
@@ -369,7 +391,7 @@ class DesktopPlaybackController(
         fps: Int?,
         initialPositionMs: Long,
         playWhenReady: Boolean,
-        quality: PlaybackQuality,
+        quality: PlaybackQuality?,
     ) {
         playerFile = file
         fun fail() = mediaFailed(request, quality)
@@ -378,7 +400,7 @@ class DesktopPlaybackController(
             val next = MediaPlayer(media)
             player = next
             val historyTrack = settings.currentTrack
-            val progress = if (listeningHistory != null && historyTrack != null) ListeningProgress() else null
+            val progress = if (listeningHistory != null && historyTrack?.neteaseId != null) ListeningProgress() else null
             listeningProgress = progress
             configureSpectrum(next, fps)
             val preferences = playback.value.preferences
@@ -417,7 +439,7 @@ class DesktopPlaybackController(
             }
             next.setOnPlaying {
                 notifyOnUi(request) {
-                    settings.currentNeteaseTrackId?.let(::recordPlayedTrack)
+                    settings.currentTrack?.queueId?.let(::recordPlayedTrack)
                     playback.update { it.copy(playing = true, loading = false) }
                 }
             }
@@ -435,9 +457,9 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun mediaFailed(request: Int, quality: PlaybackQuality) {
+    private fun mediaFailed(request: Int, quality: PlaybackQuality?) {
         notifyOnUi(request) {
-            val lowerQuality = PlaybackQuality.entries.getOrNull(quality.ordinal - 1)
+            val lowerQuality = quality?.let { PlaybackQuality.entries.getOrNull(it.ordinal - 1) }
             if (lowerQuality == null) {
                 onFx(::disposePlayer)
                 playbackFailed(request)
@@ -460,7 +482,7 @@ class DesktopPlaybackController(
     private fun changeQuality(quality: PlaybackQuality, current: PlaybackState) {
         if (quality == current.quality) return
         playback.update { it.copy(quality = quality) }
-        if (resumePending || current.currentTrack == null) return
+        if (resumePending || current.currentNeteaseTrackId == null) return
         startTrack(
             current.currentIndex,
             initialPositionMs = current.positionMs,
@@ -519,7 +541,7 @@ class DesktopPlaybackController(
     }
 
     private fun playNextFromHistory(current: PlaybackState): Boolean {
-        val trackId = current.currentNeteaseTrackId ?: return false
+        val trackId = current.currentTrack?.queueId ?: return false
         if (current.order != PlaybackOrder.Shuffle || current.nextTrackId != null ||
             playedTrackIds.getOrNull(historyIndex) != trackId
         ) return false
@@ -617,11 +639,12 @@ class DesktopPlaybackController(
 
     fun resumeSnapshot(): PlaybackResume? {
         val current = playback.value
-        val track = tracks.getOrNull(current.currentIndex) ?: return null
-        return PlaybackResume(
-            track.copy(durationMs = current.currentTrack?.durationMs ?: track.durationMs),
-            current.positionMs,
-        )
+        val display = current.currentTrack ?: return null
+        val local = tracks.getOrNull(current.currentIndex)?.local
+        if (local != null) return PlaybackResume(null, current.positionMs, local, display.durationMs)
+        val id = display.neteaseId ?: return null
+        val track = NeteasePlaylistTrack(id, display.title, display.artist, display.album, display.coverUrl, display.durationMs)
+        return PlaybackResume(track, current.positionMs)
     }
 
     fun close() {

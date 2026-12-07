@@ -10,6 +10,7 @@ data class DashboardTrack(
     val neteaseId: Long? = null,
     val coverUrl: String? = null,
     val album: String = "",
+    val queueId: Long? = neteaseId,
 )
 
 data class DashboardState(

@@ -109,7 +109,7 @@ internal fun NowPlayingQueue(
                             if (!change.pressed) {
                                 if (draggedId == id) {
                                     change.consume()
-                                    val target = targetIndex()?.let { latestQueue.getOrNull(it)?.neteaseId }
+                                    val target = targetIndex()?.let { latestQueue.getOrNull(it)?.queueId }
                                     if (target != null && target != id) latestAction(PlaybackAction.MoveQueueTrack(id, target))
                                 }
                                 break
@@ -127,8 +127,8 @@ internal fun NowPlayingQueue(
             },
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            itemsIndexed(queue, key = { index, track -> track.neteaseId ?: "queue-$index" }) { index, track ->
-                val id = track.neteaseId
+            itemsIndexed(queue, key = { index, track -> track.queueId ?: "queue-$index" }) { index, track ->
+                val id = track.queueId
                 val isCurrent = index == currentIndex
                 val highlighted = draggedId != null && (draggedId == id || targetIndex() == index)
                 val shape = RoundedCornerShape(10.dp)
@@ -163,8 +163,8 @@ internal fun NowPlayingQueue(
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                     if (id != null) {
-                        QueueTrackMenu(id, isCurrent, queue.getOrNull(index - 1)?.neteaseId,
-                            queue.getOrNull(index + 1)?.neteaseId, onAction)
+                        QueueTrackMenu(id, isCurrent, queue.getOrNull(index - 1)?.queueId,
+                            queue.getOrNull(index + 1)?.queueId, onAction)
                     }
                 }
             }

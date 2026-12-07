@@ -22,6 +22,7 @@ import cn.amsakayuri.music.account.DesktopNeteaseAccount
 import cn.amsakayuri.music.playback.DesktopPlaybackController
 import cn.amsakayuri.music.playback.DesktopAppPreferences
 import cn.amsakayuri.music.playback.DesktopListeningHistory
+import cn.amsakayuri.music.playback.DesktopLocalMusicLibrary
 import cn.amsakayuri.music.playback.DesktopNowPlayingPreferences
 import cn.amsakayuri.music.playback.DesktopPlaybackResumeStore
 import cn.amsakayuri.music.ui.DesktopThemeStore
@@ -36,10 +37,13 @@ import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 import java.awt.Toolkit
 import java.net.URI
+import java.io.File
+import javax.swing.JFileChooser
 
 fun main() = application {
     val initialBounds = remember { initialWindowBounds() }
     val appScope = rememberCoroutineScope()
+    val localMusic = remember { DesktopLocalMusicLibrary(appScope) }
     val neteaseAccount = remember { DesktopNeteaseAccount(appScope) }
     val listeningHistory = remember { DesktopListeningHistory(resolveGenre = neteaseAccount::loadTrackGenre) }
     val settings = remember { DesktopAppPreferences() }
@@ -95,6 +99,17 @@ fun main() = application {
                 windowDragArea = { modifier -> WindowDraggableArea(modifier) {} },
                 neteaseAccount = neteaseAccount,
                 playbackController = playback,
+                localMusicLibrary = localMusic,
+                chooseLocalMusicDirectory = { previous ->
+                    val chooser = JFileChooser(previous?.let(::File)).apply {
+                        dialogTitle = "选择本地音乐目录"
+                        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                        isAcceptAllFileFilterUsed = false
+                    }
+                    if (chooser.showOpenDialog(window) == JFileChooser.APPROVE_OPTION) {
+                        chooser.selectedFile.toPath().toAbsolutePath().normalize().toString()
+                    } else null
+                },
                 listeningHistory = listeningHistory.state,
                 initialTheme = initialTheme,
                 onThemeChange = settings::saveTheme,

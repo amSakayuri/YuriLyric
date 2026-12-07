@@ -363,7 +363,7 @@ internal fun PlaybackOptions(
         PlaybackIconButton(
             label = if (state.liked) "取消喜欢" else "喜欢",
             onClick = { onAction(PlaybackAction.ToggleLike) },
-            enabled = state.currentTrack != null,
+            enabled = state.currentNeteaseTrackId != null,
         ) {
             PlaybackHeartIcon(state.liked, animateIcons)
         }

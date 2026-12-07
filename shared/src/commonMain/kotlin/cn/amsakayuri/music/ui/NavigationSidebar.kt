@@ -60,6 +60,7 @@ private val SidebarDestinations = listOf(
     SidebarDestination(AppPage.Dashboard, "主页", Res.drawable.lucide_house),
     SidebarDestination(AppPage.Search, "搜索", Res.drawable.lucide_search),
     SidebarDestination(AppPage.Playlists, "歌单", Res.drawable.lucide_list_music),
+    SidebarDestination(AppPage.LocalPlaylists, "本地歌单", Res.drawable.lucide_list_music),
     SidebarDestination(AppPage.RecentlyPlayed, "最近播放", Res.drawable.lucide_clock),
 )
 

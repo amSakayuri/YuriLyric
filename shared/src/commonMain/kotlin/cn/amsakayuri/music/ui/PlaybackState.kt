@@ -94,6 +94,7 @@ sealed interface PlaybackAction {
     data class PlayNext(val trackId: Long) : PlaybackAction
     data class RemoveQueueTrack(val trackId: Long) : PlaybackAction
     data class PlayNeteaseTrack(val track: NeteasePlaylistTrack, val cover: ImageBitmap? = null) : PlaybackAction
+    data class PlayLocalPlaylist(val tracks: List<LocalMusicTrack>, val startIndex: Int = 0) : PlaybackAction
     data class PlayNeteasePlaylist(
         val tracks: List<NeteasePlaylistTrack>,
         val shuffle: Boolean,
