@@ -31,12 +31,9 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 import cn.amsakayuri.music.ui.PlaybackQuality
-import top.fpsmaster.music.AudioQuality
 import top.fpsmaster.music.MusicApiException
-import top.fpsmaster.music.MusicSource
 import top.fpsmaster.music.NeteaseMusicApi
 import top.fpsmaster.music.QrLoginState
-import top.fpsmaster.music.Track
 import top.fpsmaster.music.http.MusicHttp
 
 class DesktopNeteaseAccount internal constructor(
@@ -243,24 +240,13 @@ class DesktopNeteaseAccount internal constructor(
         }
     }
 
-    suspend fun resolvePlaybackUrl(track: NeteasePlaylistTrack, quality: PlaybackQuality): String {
+    internal suspend fun resolvePlaybackUrl(trackId: Long, quality: PlaybackQuality): String? {
         val active = sessionLock.withLock { checkNotNull(session) { "NetEase account is signed out" } }
-        val requested = when (quality) {
-            PlaybackQuality.Standard -> AudioQuality.STANDARD
-            PlaybackQuality.High -> AudioQuality.HIGH
-            PlaybackQuality.Lossless -> AudioQuality.LOSSLESS
-        }
-        val sourceTrack = Track(MusicSource.NETEASE, track.id.toString(), name = track.title, artists = track.artist)
         val url = withContext(Dispatchers.IO) {
-            val preferred = active.client.getSongUrl(sourceTrack, requested)
-            val preferredUrl = preferred.url?.takeIf(String::isNotBlank)
-            if (requested == AudioQuality.STANDARD || (preferredUrl != null && !preferred.isTrial)) return@withContext preferredUrl
-
-            val standard = active.client.getSongUrl(sourceTrack, AudioQuality.STANDARD)
-            standard.url?.takeIf { it.isNotBlank() && (preferredUrl == null || !standard.isTrial) } ?: preferredUrl
+            active.client.playbackUrl(trackId, quality)
         }
         check(sessionLock.withLock { session === active }) { "NetEase account session changed" }
-        return url ?: throw IOException("No playable NetEase audio URL")
+        return url
     }
 
     override suspend fun getPlaylistDetails(playlistId: Long): NeteasePlaylistDetails {

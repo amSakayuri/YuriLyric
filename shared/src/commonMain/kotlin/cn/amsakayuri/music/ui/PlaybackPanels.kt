@@ -25,12 +25,15 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalSlider
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -49,6 +52,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,6 +63,7 @@ import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import yurilyric.shared.generated.resources.Res
+import yurilyric.shared.generated.resources.lucide_audio_lines
 import yurilyric.shared.generated.resources.lucide_list_music
 import yurilyric.shared.generated.resources.lucide_volume
 import yurilyric.shared.generated.resources.lucide_volume_1
@@ -178,6 +183,62 @@ internal fun PlaybackVolume(state: PlaybackState, onAction: (PlaybackAction) -> 
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PlaybackQualityButton(
+    quality: PlaybackQuality,
+    loadedQuality: PlaybackQuality?,
+    onSelect: (PlaybackQuality) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val label = if (loadedQuality != null && loadedQuality != quality) {
+        "音质：${loadedQuality.label}（首选 ${quality.label}）"
+    } else "音质：${quality.label}"
+    Box {
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+            tooltip = { PlainTooltip { Text(label) } },
+            state = rememberTooltipState(),
+            enableUserInput = !expanded,
+        ) {
+            PlaybackIconButton(
+                icon = Res.drawable.lucide_audio_lines,
+                label = label,
+                onClick = { expanded = true },
+                active = expanded,
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            offset = DpOffset(0.dp, (-24).dp),
+            modifier = Modifier.heightIn(max = 320.dp),
+            shape = RoundedCornerShape(14.dp),
+            containerColor = colors.surfaceContainerHigh,
+        ) {
+            for (option in PlaybackQuality.entries) {
+                val selectedQuality = option == quality
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            option.label,
+                            color = if (selectedQuality) colors.onPrimaryContainer else colors.onSurface,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                    modifier = Modifier
+                        .then(if (selectedQuality) Modifier.background(colors.primaryContainer) else Modifier)
+                        .semantics { selected = selectedQuality },
+                )
             }
         }
     }

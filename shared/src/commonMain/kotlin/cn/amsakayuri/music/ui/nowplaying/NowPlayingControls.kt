@@ -45,7 +45,7 @@ internal fun NowPlayingControls(
                 PlaybackIconButton(Res.drawable.lucide_list_music, "播放队列", onQueue, active = queueOpen)
             }
         }
-        if (maxWidth >= 560.dp) {
+        if (maxWidth >= 600.dp) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(26.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.width(142.dp))

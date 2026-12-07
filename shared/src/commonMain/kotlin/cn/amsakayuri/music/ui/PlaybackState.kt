@@ -23,8 +23,15 @@ enum class PlaybackOrder(val label: String) {
 
 enum class PlaybackQuality(val label: String) {
     Standard("标准"),
+    Higher("较高"),
     High("极高"),
     Lossless("无损"),
+    HiRes("Hi-Res"),
+    Enhanced("高清臻音"),
+    DolbyAtmos("杜比全景声"),
+    Vivid("臻音全景声"),
+    Master("超清母带"),
+    Surround("沉浸环绕声"),
 }
 
 enum class PlaybackSpeed(val label: String, val rate: Double) {
@@ -58,6 +65,7 @@ data class PlaybackState(
     val nextTrackId: Long? = null,
     val quality: PlaybackQuality = PlaybackQuality.Standard,
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
+    val loadedQuality: PlaybackQuality? = null,
 ) {
     val currentTrack: DashboardTrack? get() = queue.getOrNull(currentIndex)
     val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed)

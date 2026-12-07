@@ -8,6 +8,7 @@ import cn.amsakayuri.music.ui.PlaybackAction
 import cn.amsakayuri.music.ui.PlaybackController
 import cn.amsakayuri.music.ui.PlaybackOrder
 import cn.amsakayuri.music.ui.PlaybackPreferences
+import cn.amsakayuri.music.ui.PlaybackQuality
 import cn.amsakayuri.music.ui.PlaybackSpeed
 import cn.amsakayuri.music.ui.PlaybackState
 import javafx.application.Platform
@@ -52,6 +53,7 @@ class DesktopPlaybackController(
     override val audioEnergy = energy.asStateFlow()
     private val tracks = listOfNotNull(resume?.track).toMutableList()
     private var resumePending = resume != null
+    private var playOnLoad = true
     private val playedTrackIds = ArrayDeque<Long>()
     private var historyIndex = -1
     private var loadJob: Job? = null
@@ -153,7 +155,7 @@ class DesktopPlaybackController(
             }
             PlaybackAction.CycleOrder -> playback.update { it.copy(order = it.order.next()) }
             is PlaybackAction.SetOrder -> playback.update { it.copy(order = action.order) }
-            is PlaybackAction.SetQuality -> playback.update { it.copy(quality = action.quality) }
+            is PlaybackAction.SetQuality -> changeQuality(action.quality, current)
             is PlaybackAction.SetSpeed -> changeSpeed(action.speed)
             PlaybackAction.ToggleMute -> {
                 val volume = if (current.volume == 0f) 0.75f else current.volume
@@ -236,9 +238,12 @@ class DesktopPlaybackController(
         replacementQueue: List<DashboardTrack>? = null,
         order: PlaybackOrder? = null,
         initialPositionMs: Long = 0,
+        playWhenReady: Boolean = true,
+        qualityCeiling: PlaybackQuality = playback.value.quality,
     ) {
         val track = tracks.getOrNull(index) ?: return
         resumePending = false
+        playOnLoad = playWhenReady
         val request = ++generation
         loadJob?.cancel()
         coverJob?.cancel()
@@ -250,30 +255,42 @@ class DesktopPlaybackController(
                 order = order ?: it.order,
                 currentIndex = index, currentNeteaseTrackId = track.id, positionMs = initialPositionMs,
                 playing = false, loading = true, error = null, liked = track.id in account.likedTrackIds.value,
+                loadedQuality = null,
                 nextTrackId = it.nextTrackId.takeUnless { replacementQueue != null || it == track.id },
             )
         }
         loadCover(track, request)
         loadJob = scope.launch {
-            var pendingFile: File? = null
             try {
-                val uri = account.resolvePlaybackUrl(track, playback.value.quality)
-                val localUri = withContext(Dispatchers.IO) {
-                    prepareAudio(uri) { pendingFile = it }
+                for (index in qualityCeiling.ordinal downTo 0) {
+                    val quality = PlaybackQuality.entries[index]
+                    val uri = account.resolvePlaybackUrl(track.id, quality) ?: continue
+                    var pendingFile: File? = null
+                    try {
+                        val localUri = withContext(Dispatchers.IO) {
+                            prepareAudio(uri) { pendingFile = it }
+                        }
+                        if (generation != request) return@launch
+                        val settings = playback.value
+                        val file = pendingFile
+                        val fps = spectrumFps
+                        onFx { attach(localUri, file, request, settings, fps, initialPositionMs, playWhenReady, quality) }
+                        pendingFile = null
+                        return@launch
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // A lower tier may use a different audio format or source.
+                    } finally {
+                        pendingFile?.delete()
+                    }
                 }
-                if (generation != request) return@launch
-                val settings = playback.value
-                val file = pendingFile
-                val fps = spectrumFps
-                onFx { attach(localUri, file, request, settings, fps, initialPositionMs) }
-                pendingFile = null
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                playbackFailed(request)
-            } finally {
-                pendingFile?.delete()
+                // A request failure ends this load attempt.
             }
+            playbackFailed(request)
         }
     }
 
@@ -344,8 +361,18 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun attach(uri: String, file: File?, request: Int, settings: PlaybackState, fps: Int?, initialPositionMs: Long) {
+    private fun attach(
+        uri: String,
+        file: File?,
+        request: Int,
+        settings: PlaybackState,
+        fps: Int?,
+        initialPositionMs: Long,
+        playWhenReady: Boolean,
+        quality: PlaybackQuality,
+    ) {
         playerFile = file
+        fun fail() = mediaFailed(request, quality)
         try {
             val media = Media(uri)
             val next = MediaPlayer(media)
@@ -360,7 +387,9 @@ class DesktopPlaybackController(
             next.rate = preferences.speed.rate
             next.setOnReady {
                 val duration = next.totalDuration.toMillis()
-                val start = initialPositionMs.takeIf { !duration.isFinite() || it < duration } ?: 0
+                val start = if (duration.isFinite() && duration > 0 && initialPositionMs >= duration) {
+                    if (playWhenReady) 0 else duration.toLong()
+                } else initialPositionMs
                 if (initialPositionMs > 0) {
                     progress?.seek(start, System.nanoTime())
                     next.seek(Duration.millis(start.toDouble()))
@@ -368,10 +397,14 @@ class DesktopPlaybackController(
                 notifyOnUi(request) {
                     if (duration.isFinite() && duration > 0) updateCurrentTrack { it.copy(durationMs = duration.toLong()) }
                     playback.update {
-                        it.copy(loading = false, positionMs = if (initialPositionMs > 0) start else it.positionMs)
+                        it.copy(
+                            loading = playWhenReady,
+                            positionMs = if (initialPositionMs > 0) start else it.positionMs,
+                            loadedQuality = quality,
+                        )
                     }
                 }
-                if (initialPositionMs > 0) next.play()
+                if (initialPositionMs > 0 && playWhenReady) next.play()
             }
             next.currentTimeProperty().addListener { _, _, time ->
                 val millis = time.toMillis().toLong().coerceAtLeast(0)
@@ -394,23 +427,45 @@ class DesktopPlaybackController(
             }
             next.setOnStalled { progress?.interrupt() }
             next.setOnEndOfMedia { notifyOnUi(request) { endTrack() } }
-            next.setOnError { mediaFailed(request) }
-            media.setOnError { mediaFailed(request) }
-            if (initialPositionMs == 0L) next.play()
+            next.setOnError(::fail)
+            media.setOnError(::fail)
+            if (initialPositionMs == 0L && playWhenReady) next.play()
         } catch (_: Exception) {
-            mediaFailed(request)
+            fail()
         }
     }
 
-    private fun mediaFailed(request: Int) {
+    private fun mediaFailed(request: Int, quality: PlaybackQuality) {
         notifyOnUi(request) {
-            onFx(::disposePlayer)
-            playbackFailed(request)
+            val lowerQuality = PlaybackQuality.entries.getOrNull(quality.ordinal - 1)
+            if (lowerQuality == null) {
+                onFx(::disposePlayer)
+                playbackFailed(request)
+            } else {
+                val current = playback.value
+                startTrack(
+                    current.currentIndex,
+                    initialPositionMs = current.positionMs,
+                    playWhenReady = current.playing || (current.loading && playOnLoad),
+                    qualityCeiling = lowerQuality,
+                )
+            }
         }
     }
 
     private fun notifyOnUi(request: Int, action: () -> Unit) {
         scope.launch { if (request == generation) action() }
+    }
+
+    private fun changeQuality(quality: PlaybackQuality, current: PlaybackState) {
+        if (quality == current.quality) return
+        playback.update { it.copy(quality = quality) }
+        if (resumePending || current.currentTrack == null) return
+        startTrack(
+            current.currentIndex,
+            initialPositionMs = current.positionMs,
+            playWhenReady = current.playing || (current.loading && playOnLoad),
+        )
     }
 
     private fun togglePlayback(current: PlaybackState) {
@@ -539,7 +594,7 @@ class DesktopPlaybackController(
 
     private fun playbackFailed(request: Int) {
         if (request != generation) return
-        playback.update { it.copy(playing = false, loading = false, error = "无法播放这首歌曲") }
+        playback.update { it.copy(playing = false, loading = false, error = "无法播放这首歌曲", loadedQuality = null) }
     }
 
     private fun clearQueue() {
@@ -554,7 +609,7 @@ class DesktopPlaybackController(
             it.copy(
                 queue = emptyList(), currentIndex = -1, positionMs = 0, playing = false,
                 currentNeteaseTrackId = null, liked = false, loading = false, error = null,
-                nextTrackId = null,
+                nextTrackId = null, loadedQuality = null,
             )
         }
         if (fxStarted) onFx(::disposePlayer)
