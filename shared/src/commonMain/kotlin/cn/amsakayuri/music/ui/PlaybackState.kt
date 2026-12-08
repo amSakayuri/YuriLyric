@@ -48,6 +48,7 @@ data class PlaybackPreferences(
     val order: PlaybackOrder = PlaybackOrder.Sequential,
     val quality: PlaybackQuality = PlaybackQuality.Standard,
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
+    val effects: AudioEffects = AudioEffects(),
 )
 
 data class PlaybackState(
@@ -66,9 +67,10 @@ data class PlaybackState(
     val quality: PlaybackQuality = PlaybackQuality.Standard,
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
     val loadedQuality: PlaybackQuality? = null,
+    val effects: AudioEffects = AudioEffects(),
 ) {
     val currentTrack: DashboardTrack? get() = queue.getOrNull(currentIndex)
-    val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed)
+    val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed, effects)
     internal val audibleVolume: Float get() = if (muted) 0f else volume.coerceIn(0f, 1f)
 
     internal fun adjustedVolume(delta: Float): Float? =
@@ -84,6 +86,9 @@ sealed interface PlaybackAction {
     data class SetOrder(val order: PlaybackOrder) : PlaybackAction
     data class SetQuality(val quality: PlaybackQuality) : PlaybackAction
     data class SetSpeed(val speed: PlaybackSpeed) : PlaybackAction
+    data class SetEffectPreset(val preset: AudioEffectPreset) : PlaybackAction
+    data class SetEqualizerBand(val index: Int, val gainDb: Int) : PlaybackAction
+    data object ResetEqualizer : PlaybackAction
     data object ToggleMute : PlaybackAction
     data class SetMuted(val muted: Boolean) : PlaybackAction
     data class Seek(val positionMs: Long) : PlaybackAction
@@ -124,6 +129,9 @@ internal class IdlePlaybackController : PlaybackController {
                 is PlaybackAction.SetOrder -> current.copy(order = action.order)
                 is PlaybackAction.SetQuality -> current.copy(quality = action.quality)
                 is PlaybackAction.SetSpeed -> current.copy(speed = action.speed)
+                is PlaybackAction.SetEffectPreset -> current.copy(effects = current.effects.copy(preset = action.preset))
+                is PlaybackAction.SetEqualizerBand -> current.copy(effects = current.effects.adjustBand(action.index, action.gainDb))
+                PlaybackAction.ResetEqualizer -> current.copy(effects = AudioEffects(AudioEffectPreset.Custom))
                 PlaybackAction.ToggleMute -> when {
                     current.volume == 0f -> current.copy(volume = 0.75f, muted = false)
                     else -> current.copy(muted = !current.muted)

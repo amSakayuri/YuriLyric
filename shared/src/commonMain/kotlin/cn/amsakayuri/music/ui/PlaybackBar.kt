@@ -107,7 +107,7 @@ internal fun PlaybackBar(
         color = colors.surface,
     ) {
         BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            if (maxWidth >= 700.dp) {
+            if (maxWidth >= 810.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -381,6 +381,7 @@ internal fun PlaybackOptions(
             }
         }
         PlaybackQualityButton(state.quality, state.loadedQuality) { onAction(PlaybackAction.SetQuality(it)) }
+        PlaybackEffectsButton(state.effects, onAction)
         PlaybackVolume(state, onAction, animateIcons)
         queue()
     }

@@ -67,9 +67,12 @@ fun main() = application {
         onDispose {
             val resume = playback.resumeSnapshot()
             if (resume != initialResume) resumeStore.save(resume)
-            settings.savePlayback(playback.state.value.preferences)
-            playback.close()
-            listeningHistory.close()
+            try {
+                settings.savePlayback(playback.state.value.preferences, flush = true)
+            } finally {
+                playback.close()
+                listeningHistory.close()
+            }
         }
     }
     val windowState = rememberWindowState(

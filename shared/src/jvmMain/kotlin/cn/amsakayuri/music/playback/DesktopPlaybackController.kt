@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import cn.amsakayuri.music.account.DesktopNeteaseAccount
 import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.ui.DashboardTrack
+import cn.amsakayuri.music.ui.AudioEffectPreset
+import cn.amsakayuri.music.ui.AudioEffects
+import cn.amsakayuri.music.ui.EqualizerFrequencies
 import cn.amsakayuri.music.ui.LocalMusicTrack
 import cn.amsakayuri.music.ui.PlaybackAction
 import cn.amsakayuri.music.ui.PlaybackController
@@ -51,6 +54,7 @@ class DesktopPlaybackController(
     private val playback = MutableStateFlow(PlaybackState(
         order = preferences.order, volume = preferences.volume, muted = preferences.muted,
         quality = preferences.quality, speed = preferences.speed,
+        effects = preferences.effects,
         queue = listOfNotNull(restoredTrack?.display),
         currentIndex = if (restoredTrack == null) -1 else 0,
         currentNeteaseTrackId = restoredTrack?.display?.neteaseId,
@@ -165,6 +169,9 @@ class DesktopPlaybackController(
             is PlaybackAction.SetOrder -> playback.update { it.copy(order = action.order) }
             is PlaybackAction.SetQuality -> changeQuality(action.quality, current)
             is PlaybackAction.SetSpeed -> changeSpeed(action.speed)
+            is PlaybackAction.SetEffectPreset -> changeEffects(current.effects.copy(preset = action.preset))
+            is PlaybackAction.SetEqualizerBand -> changeEffects(current.effects.adjustBand(action.index, action.gainDb))
+            PlaybackAction.ResetEqualizer -> changeEffects(AudioEffects(AudioEffectPreset.Custom))
             PlaybackAction.ToggleMute -> {
                 val volume = if (current.volume == 0f) 0.75f else current.volume
                 changeVolume(volume, current.volume != 0f && !current.muted)
@@ -407,6 +414,7 @@ class DesktopPlaybackController(
             next.volume = preferences.volume.toDouble()
             next.isMute = preferences.muted
             next.rate = preferences.speed.rate
+            applyEffects(next, preferences.effects)
             next.setOnReady {
                 val duration = next.totalDuration.toMillis()
                 val start = if (duration.isFinite() && duration > 0 && initialPositionMs >= duration) {
@@ -477,6 +485,26 @@ class DesktopPlaybackController(
 
     private fun notifyOnUi(request: Int, action: () -> Unit) {
         scope.launch { if (request == generation) action() }
+    }
+
+    private fun changeEffects(effects: AudioEffects) {
+        if (effects == playback.value.effects) return
+        playback.update { it.copy(effects = effects) }
+        if (fxStarted) onFx { player?.let { applyEffects(it, playback.value.effects) } }
+    }
+
+    private fun applyEffects(target: MediaPlayer, effects: AudioEffects) {
+        val equalizer = target.audioEqualizer
+        if (effects.preset == AudioEffectPreset.Original) {
+            equalizer.isEnabled = false
+            return
+        }
+        val gains = effects.appliedGains()
+        for (band in equalizer.bands) {
+            val index = EqualizerFrequencies.indexOf(band.centerFrequency.toInt())
+            if (index >= 0) band.gain = gains[index].toDouble()
+        }
+        equalizer.isEnabled = true
     }
 
     private fun changeQuality(quality: PlaybackQuality, current: PlaybackState) {

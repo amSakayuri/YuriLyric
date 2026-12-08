@@ -1,6 +1,10 @@
 package cn.amsakayuri.music.playback
 
 import cn.amsakayuri.music.ui.AppThemeMode
+import cn.amsakayuri.music.ui.AudioEffects
+import cn.amsakayuri.music.ui.EqualizerFrequencies
+import cn.amsakayuri.music.ui.EqualizerGainRange
+import cn.amsakayuri.music.ui.FlatEqualizer
 import cn.amsakayuri.music.ui.PlaybackPreferences
 import java.util.prefs.Preferences
 
@@ -17,22 +21,31 @@ class DesktopAppPreferences internal constructor(private val store: Preferences)
         val defaults = PlaybackPreferences()
         val volume = store.getFloat("volume", defaults.volume)
             .takeIf(Float::isFinite)?.coerceIn(0f, 1f) ?: defaults.volume
+        val storedGains = store.get("equalizerGains", "").split(',').map { it.toIntOrNull() }
+        val gains = storedGains.takeIf {
+            it.size == EqualizerFrequencies.size && it.all { gain -> gain != null && gain in EqualizerGainRange }
+        }?.filterNotNull() ?: FlatEqualizer
         return PlaybackPreferences(
             volume = volume,
             muted = store.getBoolean("muted", defaults.muted),
             order = choice("order", defaults.order),
             quality = choice("quality", defaults.quality),
             speed = choice("speed", defaults.speed),
+            effects = AudioEffects(choice("audioEffectPreset", defaults.effects.preset), gains),
         )
     }
 
-    fun savePlayback(preferences: PlaybackPreferences) {
-        if (preferences == loadPlayback()) return
-        store.putFloat("volume", preferences.volume)
-        store.putBoolean("muted", preferences.muted)
-        store.put("order", preferences.order.name)
-        store.put("quality", preferences.quality.name)
-        store.put("speed", preferences.speed.name)
+    fun savePlayback(preferences: PlaybackPreferences, flush: Boolean = false) {
+        if (preferences != loadPlayback()) {
+            store.putFloat("volume", preferences.volume)
+            store.putBoolean("muted", preferences.muted)
+            store.put("order", preferences.order.name)
+            store.put("quality", preferences.quality.name)
+            store.put("speed", preferences.speed.name)
+            store.put("audioEffectPreset", preferences.effects.preset.name)
+            store.put("equalizerGains", preferences.effects.customGains.joinToString(","))
+        }
+        if (flush) store.flush()
     }
 
     private inline fun <reified T : Enum<T>> choice(key: String, fallback: T): T {
