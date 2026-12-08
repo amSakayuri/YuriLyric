@@ -321,6 +321,7 @@ fun App(
                     PlaybackBar(
                         state = playbackState,
                         onAction = playback::perform,
+                        songs = neteaseAccount,
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         onOpenNowPlaying = openNowPlaying,

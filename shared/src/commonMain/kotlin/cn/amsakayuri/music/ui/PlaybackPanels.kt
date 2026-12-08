@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +52,9 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutBoundsHolder
+import androidx.compose.ui.layout.layoutBounds
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +64,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import cn.amsakayuri.music.account.NeteaseSongs
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import yurilyric.shared.generated.resources.Res
@@ -245,8 +250,9 @@ internal fun PlaybackQualityButton(
 }
 
 @Composable
-internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> Unit) {
+internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> Unit, songs: NeteaseSongs?) {
     var expanded by remember { mutableStateOf(false) }
+    val viewport = remember { LayoutBoundsHolder() }
     val colors = MaterialTheme.colorScheme
     Box {
         PlaybackIconButton(
@@ -258,7 +264,7 @@ internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> U
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.width(310.dp).heightIn(max = 320.dp),
+            modifier = Modifier.width(310.dp).heightIn(max = 320.dp).layoutBounds(viewport),
             offset = DpOffset(0.dp, (-24).dp),
             shape = RoundedCornerShape(14.dp),
             containerColor = colors.surfaceContainerHigh,
@@ -280,6 +286,18 @@ internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> U
                 state.queue.forEachIndexed { index, track ->
                     val isCurrent = index == state.currentIndex
                     DropdownMenuItem(
+                        leadingIcon = {
+                            var visible by remember { mutableStateOf(false) }
+                            TrackArtwork(
+                                track = track,
+                                songs = if (expanded && visible) songs else null,
+                                modifier = Modifier.size(34.dp).onVisibilityChanged(
+                                    minFractionVisible = 0f,
+                                    viewportBounds = viewport,
+                                ) { visible = it },
+                                cornerRadius = 6.dp,
+                            )
+                        },
                         text = {
                             Column {
                                 Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -292,7 +310,9 @@ internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> U
                                 )
                             }
                         },
-                        modifier = if (isCurrent) Modifier.background(colors.primaryContainer) else Modifier,
+                        modifier = Modifier
+                            .then(if (isCurrent) Modifier.background(colors.primaryContainer) else Modifier)
+                            .semantics { selected = isCurrent },
                         onClick = { onAction(PlaybackAction.PlayQueueItem(index)) },
                     )
                 }

@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import cn.amsakayuri.music.account.NeteaseSongs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import org.jetbrains.compose.resources.DrawableResource
@@ -95,6 +96,7 @@ internal fun PlaybackBar(
     onAction: (PlaybackAction) -> Unit,
     modifier: Modifier = Modifier,
     onOpenNowPlaying: (() -> Unit)? = null,
+    songs: NeteaseSongs? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
@@ -116,7 +118,7 @@ internal fun PlaybackBar(
                     PlaybackTrack(state.currentTrack, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
                     TransportControls(state, onAction, Modifier.weight(1.65f))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        PlaybackOptions(state, onAction)
+                        PlaybackOptions(state, onAction, songs = songs)
                     }
                 }
             } else {
@@ -126,7 +128,7 @@ internal fun PlaybackBar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         PlaybackTrack(state.currentTrack, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
-                        PlaybackOptions(state, onAction)
+                        PlaybackOptions(state, onAction, songs = songs)
                     }
                     TransportControls(state, onAction, Modifier.fillMaxWidth())
                 }
@@ -353,7 +355,8 @@ internal fun PlaybackOptions(
     state: PlaybackState,
     onAction: (PlaybackAction) -> Unit,
     animateIcons: Boolean = true,
-    queue: @Composable () -> Unit = { PlaybackQueue(state, onAction) },
+    songs: NeteaseSongs? = null,
+    queue: @Composable () -> Unit = { PlaybackQueue(state, onAction, songs) },
 ) {
     val orderLabel = state.order.label
     Row(
