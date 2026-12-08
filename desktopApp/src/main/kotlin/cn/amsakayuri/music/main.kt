@@ -57,6 +57,7 @@ fun main() = application {
     val initialPreferences = remember { preferences.load() }
     val themeStore = remember { DesktopThemeStore(applicationDirectory()) }
     val themeLibrary = remember { runCatching { themeStore.load(initialPreferences) } }
+    val updater = remember { runCatching { WindowsUpdater.forPackagedApplication() }.getOrNull() }
     LaunchedEffect(playback, settings) {
         playback.state.map { it.preferences }.distinctUntilChanged().collectLatest {
             delay(250)
@@ -133,6 +134,7 @@ fun main() = application {
                 onNowPlayingPreferences = preferences::save,
                 nowPlayingFullscreen = windowState.placement == WindowPlacement.Fullscreen,
                 onToggleNowPlayingFullscreen = toggleNowPlayingFullscreen,
+                updateDialog = { updater?.let { WindowsUpdatePrompt(it, ::exitApplication) } },
             )
         }
     }

@@ -121,6 +121,7 @@ fun App(
     themeStorageWarning: String? = null,
     localMusicLibrary: LocalMusicLibrary? = null,
     chooseLocalMusicDirectory: (String?) -> String? = { null },
+    updateDialog: @Composable () -> Unit = {},
 ) {
     val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
     val searchState = rememberSaveableStateHolder()
@@ -353,5 +354,6 @@ fun App(
         if (loginOpen && neteaseAccount != null) {
             NeteaseSignInDialog(neteaseAccount) { loginOpen = false }
         }
+        updateDialog()
     }
 }

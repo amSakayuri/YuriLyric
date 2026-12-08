@@ -1,0 +1,36 @@
+name: Publish Windows releases
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-releases
+  queue: max
+
+jobs:
+  publish:
+    if: ${{ !github.event.deleted }}
+    runs-on: windows-2025
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '21'
+          cache: gradle
+
+      - name: Package and publish each commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/publish-windows-releases.ps1

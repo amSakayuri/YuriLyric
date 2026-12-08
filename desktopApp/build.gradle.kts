@@ -18,7 +18,15 @@ dependencies {
 }
 
 val appName = "YuriLyric"
-val appVersion = "1.2.0"
+val appVersion = "1.2.1"
+
+tasks.processResources {
+    val versionProperties = mapOf("appVersion" to appVersion)
+    inputs.properties(versionProperties)
+    filesMatching("yurilyric-build.properties") {
+        expand(versionProperties)
+    }
+}
 
 compose.desktop {
     application {
@@ -56,6 +64,7 @@ if (providers.systemProperty("os.name").get().startsWith("Windows", ignoreCase =
             into(appName)
             exclude("theme", "theme/**")
         }
+        from("src/main/portable") { into(appName) }
         destinationDirectory.set(binariesDir.map { it.dir("portable") })
         archiveFileName.set("$appName-$appVersion-windows-$architecture.zip")
         isPreserveFileTimestamps = false
