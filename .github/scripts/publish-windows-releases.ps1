@@ -91,7 +91,8 @@ function Publish-CommitRelease($repository, $commit) {
     }
 
     if ($missingPaths.Count -gt 0) {
-        $temporaryPath = Join-Path ([IO.Path]::GetTempPath()) "yurilyric-release-$([guid]::NewGuid())"
+        $temporaryRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
+        $temporaryPath = Join-Path $temporaryRoot "release-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $temporaryPath | Out-Null
         $worktree = Join-Path $temporaryPath 'source'
         $notesFile = Join-Path $temporaryPath 'release-notes.txt'
@@ -118,11 +119,15 @@ function Publish-CommitRelease($repository, $commit) {
                 if ((Split-Path -Leaf $path) -cnotin $uploadedNames) { throw "$tag is missing the uploaded asset for $path." }
             }
         } finally {
-            if (Test-Path -LiteralPath (Join-Path $worktree '.git') -PathType Leaf) {
-                Invoke-CheckedCommand git worktree remove --force $worktree | Out-Host
+            try {
+                if (Test-Path -LiteralPath (Join-Path $worktree '.git') -PathType Leaf) {
+                    Invoke-CheckedCommand git -c core.longpaths=true worktree remove --force $worktree | Out-Host
+                }
+                if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile }
+                if (!(Get-ChildItem -LiteralPath $temporaryPath -Force)) { Remove-Item -LiteralPath $temporaryPath }
+            } catch {
+                Write-Warning "Could not clean up the build directory for $tag`: $($_.Exception.Message)"
             }
-            if (Test-Path -LiteralPath $notesFile) { Remove-Item -LiteralPath $notesFile }
-            if (!(Get-ChildItem -LiteralPath $temporaryPath -Force)) { Remove-Item -LiteralPath $temporaryPath }
         }
     }
 
