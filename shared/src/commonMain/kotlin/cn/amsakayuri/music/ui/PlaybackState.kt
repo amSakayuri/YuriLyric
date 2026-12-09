@@ -68,6 +68,7 @@ data class PlaybackState(
     val speed: PlaybackSpeed = PlaybackSpeed.Normal,
     val loadedQuality: PlaybackQuality? = null,
     val effects: AudioEffects = AudioEffects(),
+    val albumArtwork: ImageBitmap? = null,
 ) {
     val currentTrack: DashboardTrack? get() = queue.getOrNull(currentIndex)
     val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed, effects)

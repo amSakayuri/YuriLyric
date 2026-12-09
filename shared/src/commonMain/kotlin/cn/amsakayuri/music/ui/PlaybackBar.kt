@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -115,7 +116,7 @@ internal fun PlaybackBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    PlaybackTrack(state.currentTrack, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
+                    PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
                     TransportControls(state, onAction, Modifier.weight(1.65f))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                         PlaybackOptions(state, onAction, songs = songs)
@@ -127,7 +128,7 @@ internal fun PlaybackBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PlaybackTrack(state.currentTrack, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
+                        PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
                         PlaybackOptions(state, onAction, songs = songs)
                     }
                     TransportControls(state, onAction, Modifier.fillMaxWidth())
@@ -138,7 +139,14 @@ internal fun PlaybackBar(
 }
 
 @Composable
-private fun PlaybackTrack(track: DashboardTrack?, error: String?, loading: Boolean, modifier: Modifier, open: (() -> Unit)?) {
+private fun PlaybackTrack(
+    track: DashboardTrack?,
+    albumArtwork: ImageBitmap?,
+    error: String?,
+    loading: Boolean,
+    modifier: Modifier,
+    open: (() -> Unit)?,
+) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -148,7 +156,7 @@ private fun PlaybackTrack(track: DashboardTrack?, error: String?, loading: Boole
             Modifier.clip(RoundedCornerShape(8.dp)).pointerHoverIcon(PointerIcon.Hand)
                 .clickable(onClickLabel = "打开沉浸播放", onClick = open)
         } else Modifier
-        TrackArtwork(track?.artwork, cover.size(44.dp), cornerRadius = 8.dp)
+        TrackArtwork(track?.artwork ?: albumArtwork, cover.size(44.dp), cornerRadius = 8.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = track?.title ?: "未播放",

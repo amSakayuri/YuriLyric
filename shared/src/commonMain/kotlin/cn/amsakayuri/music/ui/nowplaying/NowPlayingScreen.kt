@@ -1,7 +1,5 @@
 package cn.amsakayuri.music.ui.nowplaying
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +26,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,13 +90,9 @@ internal fun NowPlayingScreen(
     val screenState by remember(state) { derivedStateOf { state.value.copy(positionMs = 0) } }
     val track = screenState.currentTrack
     val trackId = screenState.currentNeteaseTrackId
-    val artworkUrl = track?.coverUrl
-    val loadedArtwork = key(artworkUrl, songs) {
-        produceState<ImageBitmap?>(null) {
-            if (artworkUrl != null && songs != null) value = songs.loadAlbumCover(artworkUrl)
-        }.value
-    }
-    val artwork = loadedArtwork ?: track?.artwork
+    val cover = screenState.albumArtwork
+    val artwork = cover ?: track?.artwork
+    val stageArtwork = if (songs == null || track?.coverUrl.isNullOrBlank()) artwork else cover
     var retry by remember(trackId) { mutableIntStateOf(0) }
     var lastLyrics by remember(trackId, songs) {
         mutableStateOf<LyricResult>(if (trackId == null || songs == null) LyricResult.Ready(emptyList()) else LyricResult.Loading)
@@ -229,7 +222,7 @@ internal fun NowPlayingScreen(
                                     if (pane == Pane.Settings) {
                                         NowPlayingLyricPreview(settings, Modifier.fillMaxWidth())
                                     } else {
-                                        AlbumStage(track, artwork, artworkLimit, status, settings.animated, compact = false)
+                                        AlbumStage(track, stageArtwork, artworkLimit, status, compact = false)
                                     }
                                 }
                                 content(Modifier.weight(1.11f).fillMaxHeight().padding(top = if (pane == Pane.Lyrics) 0.dp else 6.dp))
@@ -240,7 +233,7 @@ internal fun NowPlayingScreen(
                                     if (shortWindow) {
                                         CompactAlbumStrip(track, artwork, status)
                                     } else {
-                                        AlbumStage(track, artwork, artworkLimit, status, settings.animated, compact = true)
+                                        AlbumStage(track, stageArtwork, artworkLimit, status, compact = true)
                                     }
                                 } else if (pane == Pane.Settings) {
                                     NowPlayingLyricPreview(settings, Modifier.weight(.65f).fillMaxWidth())
@@ -277,19 +270,16 @@ private fun AlbumStage(
     artwork: ImageBitmap?,
     size: Dp,
     status: String?,
-    animated: Boolean,
     compact: Boolean,
 ) {
     val shape = RoundedCornerShape(if (compact) 14.dp else 22.dp)
     Column(horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 14.dp)) {
-        Crossfade(
-            targetState = artwork,
-            modifier = Modifier.size(size).shadow(if (compact) 12.dp else 24.dp, shape),
-            animationSpec = tween(if (animated) 380 else 0),
-        ) { cover ->
-            TrackArtwork(cover, Modifier.fillMaxSize(), if (compact) 14.dp else 22.dp)
-        }
+        TrackArtwork(
+            artwork,
+            Modifier.size(size).shadow(if (compact) 12.dp else 24.dp, shape),
+            if (compact) 14.dp else 22.dp,
+        )
         Column(Modifier.widthIn(max = 450.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(track?.title ?: "暂无播放", color = MaterialTheme.colorScheme.onSurface,

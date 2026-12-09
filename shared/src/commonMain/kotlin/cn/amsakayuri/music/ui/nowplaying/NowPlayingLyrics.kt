@@ -109,13 +109,13 @@ internal fun NowPlayingLyricPreview(settings: NowPlayingPreferences, modifier: M
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Column(verticalArrangement = Arrangement.spacedBy(spacing - highlightPadding * 2)) {
-                for (line in previewLyrics) {
-                    if (line.voice == LyricVoice.Harmony && !settings.harmony) continue
+                val lines = previewLyrics.filter { settings.harmony || it.voice != LyricVoice.Harmony }
+                for ((index, line) in lines.withIndex()) {
                     LyricRow(
                         line = line,
                         active = line.startMs == 0L,
                         browsing = false,
-                        distant = false,
+                        lineDistance = index,
                         settings = settings,
                         size = settings.fontSize,
                         fontFamily = fontFamily,
@@ -242,7 +242,7 @@ internal fun NowPlayingLyrics(
                         position() + offset in line.startMs until (line.startMs + line.durationMs))
                 LyricRow(
                     line, active, browsing,
-                    distant = current >= 0 && abs(index - current) > 2,
+                    lineDistance = abs(index - current),
                     settings, textSize,
                     fontFamily = fontFamily,
                     highlightPadding = highlightPadding,
@@ -292,7 +292,7 @@ private fun LyricRow(
     line: SyncedLyricLine,
     active: Boolean,
     browsing: Boolean,
-    distant: Boolean,
+    lineDistance: Int,
     settings: NowPlayingPreferences,
     size: Int,
     fontFamily: FontFamily,
@@ -301,6 +301,7 @@ private fun LyricRow(
     seek: (() -> Unit)?,
 ) {
     val duration = if (settings.animated) 260 else 0
+    val distant = lineDistance > 2
     val alpha by animateFloatAsState(if (active) 1f else if (browsing) .78f else if (distant) .34f else .57f, tween(duration))
     val lift by animateFloatAsState(if (active) 0f else 3f, tween(duration))
     val scale by animateFloatAsState(if (active || browsing) 1f else .975f, tween(duration))
@@ -348,7 +349,8 @@ private fun LyricRow(
             onClick = seek,
         )
     } else Modifier
-    val softening = if (settings.animated && distant && !browsing) Modifier.blur(0.8.dp, BlurredEdgeTreatment.Unbounded) else Modifier
+    val blurRadius = (4f * (lineDistance / (lineDistance + 4f))).dp
+    val softening = if (blurRadius > 0.dp) Modifier.blur(blurRadius, BlurredEdgeTreatment.Unbounded) else Modifier
     Column(
         modifier = Modifier.fillMaxWidth().drawBehind {
             if (highlight > 0f) {
