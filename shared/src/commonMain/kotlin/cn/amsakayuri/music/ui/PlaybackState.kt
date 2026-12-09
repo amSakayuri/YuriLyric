@@ -106,6 +106,7 @@ sealed interface PlaybackAction {
         val shuffle: Boolean,
         val startTrackId: Long? = null,
         val startCover: ImageBitmap? = null,
+        val sourcePlaylistId: Long? = null,
     ) : PlaybackAction
 }
 

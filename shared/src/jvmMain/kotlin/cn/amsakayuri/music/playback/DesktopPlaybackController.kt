@@ -49,22 +49,28 @@ class DesktopPlaybackController(
         val id: Long get() = checkNotNull(display.queueId)
     }
 
-    private val restoredTrack = resume?.localTrack?.let { local ->
-        QueueTrack(DashboardTrack(local.title, "", durationMs = resume.localDurationMs, queueId = -1), local)
-    } ?: resume?.track?.let { QueueTrack(it.presentation()) }
+    private val tracks = resume?.queue.orEmpty().mapIndexed { index, entry ->
+        val local = entry.localTrack
+        if (local != null) {
+            QueueTrack(DashboardTrack(local.title, "", durationMs = entry.localDurationMs, queueId = -index.toLong() - 1), local)
+        } else QueueTrack(checkNotNull(entry.track).presentation())
+    }.toMutableList()
+    private var sourcePlaylistId = resume?.sourcePlaylistId
+    private val restoredIndex = resume?.currentIndex ?: -1
+    private val restoredTrack = tracks.getOrNull(restoredIndex)
     private val playback = MutableStateFlow(PlaybackState(
         order = preferences.order, volume = preferences.volume, muted = preferences.muted,
         quality = preferences.quality, speed = preferences.speed,
         effects = preferences.effects,
-        queue = listOfNotNull(restoredTrack?.display),
-        currentIndex = if (restoredTrack == null) -1 else 0,
+        queue = tracks.map { it.display },
+        currentIndex = restoredIndex,
         currentNeteaseTrackId = restoredTrack?.display?.neteaseId,
         positionMs = resume?.positionMs ?: 0,
+        nextTrackId = resume?.nextIndex?.let { tracks.getOrNull(it)?.id },
     ))
     override val state = playback.asStateFlow()
     private val energy = MutableStateFlow(0f)
     override val audioEnergy = energy.asStateFlow()
-    private val tracks = listOfNotNull(restoredTrack).toMutableList()
     private var resumePending = restoredTrack != null
     private var playOnLoad = true
     private val playedTrackIds = ArrayDeque<Long>()
@@ -131,6 +137,7 @@ class DesktopPlaybackController(
                     },
                     index,
                     action.shuffle,
+                    sourcePlaylistId = action.sourcePlaylistId,
                 )
             }
             is PlaybackAction.PlayLocalPlaylist -> {
@@ -192,7 +199,8 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun replaceQueue(queue: List<QueueTrack>, index: Int, shuffle: Boolean) {
+    private fun replaceQueue(queue: List<QueueTrack>, index: Int, shuffle: Boolean, sourcePlaylistId: Long? = null) {
+        this.sourcePlaylistId = sourcePlaylistId
         tracks.clear()
         tracks.addAll(queue)
         clearPlaybackHistory()
@@ -699,6 +707,7 @@ class DesktopPlaybackController(
     }
 
     private fun clearQueue() {
+        sourcePlaylistId = null
         resumePending = false
         generation++
         loadJob?.cancel()
@@ -722,12 +731,16 @@ class DesktopPlaybackController(
 
     fun resumeSnapshot(): PlaybackResume? {
         val current = playback.value
-        val display = current.currentTrack ?: return null
-        val local = tracks.getOrNull(current.currentIndex)?.local
-        if (local != null) return PlaybackResume(null, current.positionMs, local, display.durationMs)
-        val id = display.neteaseId ?: return null
-        val track = NeteasePlaylistTrack(id, display.title, display.artist, display.album, display.coverUrl, display.durationMs)
-        return PlaybackResume(track, current.positionMs)
+        if (current.currentTrack == null) return null
+        val queue = current.queue.mapIndexed { index, display ->
+            val local = tracks[index].local
+            if (local != null) PlaybackResumeTrack(localTrack = local, localDurationMs = display.durationMs)
+            else PlaybackResumeTrack(track = NeteasePlaylistTrack(
+                checkNotNull(display.neteaseId), display.title, display.artist, display.album, display.coverUrl, display.durationMs,
+            ))
+        }
+        return PlaybackResume(queue, current.currentIndex, current.positionMs, sourcePlaylistId,
+            current.nextTrackId?.let { id -> tracks.indexOfFirst { it.id == id }.takeIf { it >= 0 } })
     }
 
     fun close() {

@@ -131,7 +131,7 @@ internal fun NeteasePlaylistDetailsScreen(
             onSignIn()
             return
         }
-        val command = PlaybackAction.PlayNeteasePlaylist(tracks, shuffle, startTrackId, startCover)
+        val command = PlaybackAction.PlayNeteasePlaylist(tracks, shuffle, startTrackId, startCover, sourcePlaylistId = current.id)
         if (complete) playback.perform(command)
         else if (loading) pendingPlay = command
     }
