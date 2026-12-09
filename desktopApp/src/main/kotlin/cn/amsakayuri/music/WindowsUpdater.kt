@@ -3,6 +3,7 @@ package cn.amsakayuri.music
 import cn.amsakayuri.music.update.AppVersion
 import cn.amsakayuri.music.update.GitHubReleases
 import cn.amsakayuri.music.update.GitHubUpdate
+import cn.amsakayuri.music.update.UpdateCheckResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runInterruptible
@@ -34,8 +35,8 @@ internal class WindowsUpdater private constructor(
     }
     private val preferences = Preferences.userRoot().node("cn/amsakayuri/music/skipped-updates")
 
-    suspend fun check(): GitHubUpdate? {
-        val skipped = withContext(Dispatchers.IO) {
+    suspend fun check(manual: Boolean): UpdateCheckResult {
+        val skipped = if (manual) emptySet() else withContext(Dispatchers.IO) {
             preferences.keys().mapNotNull(AppVersion::parse).toSet()
         }
         return releases.findUpdate(currentVersion, skipped, portable, architecture)
@@ -66,13 +67,15 @@ internal class WindowsUpdater private constructor(
     }
 
     companion object {
-        fun forPackagedApplication(): WindowsUpdater? {
-            val launcher = System.getProperty("jpackage.app-path") ?: return null
-            val directory = Path.of(launcher).toAbsolutePath().normalize().parent ?: return null
-            val version = WindowsUpdater::class.java.getResourceAsStream("/yurilyric-build.properties")?.use {
+        fun readVersion(): AppVersion? =
+            WindowsUpdater::class.java.getResourceAsStream("/yurilyric-build.properties")?.use {
                 val properties = Properties().apply { load(it) }
                 AppVersion.parse(properties.getProperty("version", ""))
-            } ?: return null
+            }
+
+        fun forPackagedApplication(version: AppVersion): WindowsUpdater? {
+            val launcher = System.getProperty("jpackage.app-path") ?: return null
+            val directory = Path.of(launcher).toAbsolutePath().normalize().parent ?: return null
             return WindowsUpdater(version, directory, Files.isRegularFile(directory.resolve(portableMarker)))
         }
     }

@@ -2,7 +2,9 @@ package cn.amsakayuri.music.update
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import java.io.IOException
 
 class GitHubReleasesTest {
     @Test
@@ -11,12 +13,15 @@ class GitHubReleasesTest {
         val skippedVersion = AppVersion(1, 10, 0)
         val skipped = setOf(skippedVersion)
 
-        assertNull(parseUpdate(release("1.10.0"), current, skipped, portable = false, architecture = "x64"))
-        assertNull(parseUpdate(release("1.9.0"), current, skipped, portable = false, architecture = "x64"))
-        assertNull(parseUpdate(release("1.8.9"), current, skipped, portable = false, architecture = "x64"))
-        val update = parseUpdate(release("1.10.1"), current, skipped, portable = false, architecture = "x64")
-        assertEquals(AppVersion(1, 10, 1), update?.version)
-        assertEquals("修复播放\n\n第二段", update?.notes)
+        assertEquals(UpdateCheckResult.Skipped, parseUpdate(release("1.10.0"), current, skipped, portable = false, architecture = "x64"))
+        val manual = assertIs<UpdateCheckResult.Available>(parseUpdate(release("1.10.0"), current, emptySet(), portable = false, architecture = "x64"))
+        assertEquals(skippedVersion, manual.update.version)
+        for (version in listOf("1.9.0", "1.8.9")) {
+            assertEquals(UpdateCheckResult.UpToDate, parseUpdate(release(version), current, skipped, portable = false, architecture = "x64"))
+        }
+        val result = assertIs<UpdateCheckResult.Available>(parseUpdate(release("1.10.1"), current, skipped, portable = false, architecture = "x64"))
+        assertEquals(AppVersion(1, 10, 1), result.update.version)
+        assertEquals("修复播放\n\n第二段", result.update.notes)
     }
 
     @Test
@@ -24,12 +29,16 @@ class GitHubReleasesTest {
         val current = AppVersion(1, 2, 0)
         val zip = "YuriLyric-1.2.1-windows-x64.zip"
         val body = release("1.2.1", zip)
-        assertEquals(zip, parseUpdate(body, current, emptySet(), portable = true, architecture = "x64")?.fileName)
-        assertNull(parseUpdate(body, current, emptySet(), portable = false, architecture = "x64"))
-        assertNull(parseUpdate(body, current, emptySet(), portable = true, architecture = "arm64"))
-        assertNull(parseUpdate(body.replace("sha256:", "sha1:"), current, emptySet(), portable = true, architecture = "x64"))
-        assertNull(parseUpdate(body.replace("github.com", "example.org"), current, emptySet(), portable = true, architecture = "x64"))
-        assertNull(parseUpdate(body.replace("\"prerelease\": false", "\"prerelease\": true"), current, emptySet(), portable = true, architecture = "x64"))
+        val result = assertIs<UpdateCheckResult.Available>(parseUpdate(body, current, emptySet(), portable = true, architecture = "x64"))
+        assertEquals(zip, result.update.fileName)
+        val unavailable = UpdateCheckResult.NoCompatiblePackage
+        assertEquals(unavailable, parseUpdate(body, current, emptySet(), portable = false, architecture = "x64"))
+        assertEquals(unavailable, parseUpdate(body, current, emptySet(), portable = true, architecture = "arm64"))
+        assertEquals(unavailable, parseUpdate(body.replace("sha256:", "sha1:"), current, emptySet(), portable = true, architecture = "x64"))
+        assertEquals(unavailable, parseUpdate(body.replace("github.com", "example.org"), current, emptySet(), portable = true, architecture = "x64"))
+        assertFailsWith<IOException> {
+            parseUpdate(body.replace("\"prerelease\": false", "\"prerelease\": true"), current, emptySet(), portable = true, architecture = "x64")
+        }
     }
 
     private fun release(version: String, file: String = "YuriLyric-$version.msi") = """

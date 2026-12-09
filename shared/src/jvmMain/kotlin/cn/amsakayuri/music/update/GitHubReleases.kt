@@ -69,13 +69,20 @@ private const val repository = "amSakayuri/YuriLyric"
 private val latestRelease = URI.create("https://api.github.com/repos/$repository/releases/latest")
 private val downloadHosts = setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
+sealed interface UpdateCheckResult {
+    data class Available(val update: GitHubUpdate) : UpdateCheckResult
+    data object UpToDate : UpdateCheckResult
+    data object NoCompatiblePackage : UpdateCheckResult
+    data object Skipped : UpdateCheckResult
+}
+
 class GitHubReleases {
     suspend fun findUpdate(
         current: AppVersion,
         skipped: Set<AppVersion>,
         portable: Boolean,
         architecture: String,
-    ): GitHubUpdate? = runInterruptible(Dispatchers.IO) {
+    ): UpdateCheckResult = runInterruptible(Dispatchers.IO) {
         latestRelease.readGitHubResponse("application/vnd.github+json", setOf("api.github.com")) { connection ->
             val body = connection.inputStream.use { it.readNBytes(1024 * 1024 + 1) }
             if (body.size > 1024 * 1024) throw IOException("Release metadata is too large")
@@ -90,24 +97,28 @@ internal fun parseUpdate(
     skipped: Set<AppVersion>,
     portable: Boolean,
     architecture: String,
-): GitHubUpdate? {
-    val release = Gson().fromJson(body, Release::class.java) ?: return null
-    val tag = release.tag_name ?: return null
-    val version = AppVersion.parse(tag) ?: return null
-    if (release.draft || release.prerelease || version <= current || version in skipped || tag != "v$version") return null
+): UpdateCheckResult {
+    val release = Gson().fromJson(body, Release::class.java) ?: throw IOException("Missing release metadata")
+    val tag = release.tag_name.orEmpty()
+    val version = AppVersion.parse(tag) ?: throw IOException("Invalid release version")
+    if (release.draft || release.prerelease || tag != "v$version") throw IOException("Unexpected release")
+    if (version <= current) return UpdateCheckResult.UpToDate
+    if (version in skipped) return UpdateCheckResult.Skipped
 
     val fileName = when {
         portable && architecture in setOf("x64", "arm64") -> "YuriLyric-$version-windows-$architecture.zip"
         !portable && architecture == "x64" -> "YuriLyric-$version.msi"
-        else -> return null
+        else -> return UpdateCheckResult.NoCompatiblePackage
     }
     val url = "https://github.com/$repository/releases/download/$tag/$fileName"
     val asset = release.assets.orEmpty().filterNotNull().firstOrNull {
         it.name == fileName && it.state == "uploaded" && it.browser_download_url == url
-    } ?: return null
-    val digest = asset.digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase() ?: return null
-    if (!digest.matches(Regex("[0-9a-f]{64}")) || asset.size !in 1..(1024L * 1024 * 1024)) return null
-    return GitHubUpdate(version, release.body.orEmpty(), fileName, URI.create(url), asset.size, digest)
+    } ?: return UpdateCheckResult.NoCompatiblePackage
+    val digest = asset.digest?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase()
+    if (digest == null || !digest.matches(Regex("[0-9a-f]{64}")) || asset.size !in 1..(1024L * 1024 * 1024)) {
+        return UpdateCheckResult.NoCompatiblePackage
+    }
+    return UpdateCheckResult.Available(GitHubUpdate(version, release.body.orEmpty(), fileName, URI.create(url), asset.size, digest))
 }
 
 private fun <T> URI.readGitHubResponse(

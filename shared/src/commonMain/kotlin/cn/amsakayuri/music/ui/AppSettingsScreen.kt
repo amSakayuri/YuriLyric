@@ -54,6 +54,7 @@ internal fun AppSettingsScreen(
     playlists: NeteasePlaylistState,
     onSignIn: () -> Unit,
     onOpenAudioOutput: (() -> Boolean)?,
+    updateSettings: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
@@ -91,6 +92,7 @@ internal fun AppSettingsScreen(
                     AccountSettings(account, profile, playlists, onSignIn)
                 }
             }
+            updateSettings()
             AboutSettings()
         }
     }

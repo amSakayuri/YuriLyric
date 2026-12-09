@@ -122,6 +122,7 @@ fun App(
     localMusicLibrary: LocalMusicLibrary? = null,
     chooseLocalMusicDirectory: (String?) -> String? = { null },
     updateDialog: @Composable () -> Unit = {},
+    updateSettings: @Composable () -> Unit = {},
 ) {
     val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
     val searchState = rememberSaveableStateHolder()
@@ -284,6 +285,7 @@ fun App(
                             ThemeScreen(library, ::updateLibrary, importTheme, exportTheme, themeStorageWarning)
                         } else if (currentPage == AppPage.Settings) {
                             AppSettingsScreen(
+                                updateSettings = updateSettings,
                                 theme = theme,
                                 usesMiSans = usesMiSans,
                                 onTheme = {
