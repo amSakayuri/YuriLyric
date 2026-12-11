@@ -58,7 +58,6 @@ import cn.amsakayuri.music.ui.LocalCometTint
 import cn.amsakayuri.music.ui.PlayerTheme
 import cn.amsakayuri.music.ui.ThemeColorRole
 import cn.amsakayuri.music.ui.themeColor
-import kotlinx.coroutines.CancellationException
 import yurilyric.shared.generated.resources.Res
 import yurilyric.shared.generated.resources.lucide_arrow_left
 import yurilyric.shared.generated.resources.lucide_captions
@@ -94,20 +93,7 @@ internal fun NowPlayingScreen(
     val artwork = cover ?: track?.artwork
     val stageArtwork = if (songs == null || track?.coverUrl.isNullOrBlank()) artwork else cover
     var retry by remember(trackId) { mutableIntStateOf(0) }
-    var lastLyrics by remember(trackId, songs) {
-        mutableStateOf<LyricResult>(if (trackId == null || songs == null) LyricResult.Ready(emptyList()) else LyricResult.Loading)
-    }
-    LaunchedEffect(trackId, songs, retry) {
-        if (trackId == null || songs == null) return@LaunchedEffect
-        lastLyrics = LyricResult.Loading
-        lastLyrics = try {
-            LyricResult.Ready(songs.loadLyrics(trackId))
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            LyricResult.Failed
-        }
-    }
+    val lastLyrics = rememberTrackLyrics(trackId, songs, retry)
     val hasTimedWords = remember(lastLyrics) {
         (lastLyrics as? LyricResult.Ready)?.lines?.any { it.words.isNotEmpty() } == true
     }

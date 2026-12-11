@@ -26,6 +26,8 @@ import cn.amsakayuri.music.playback.DesktopLocalMusicLibrary
 import cn.amsakayuri.music.playback.DesktopNowPlayingPreferences
 import cn.amsakayuri.music.playback.DesktopPlaybackResumeStore
 import cn.amsakayuri.music.ui.DesktopThemeStore
+import cn.amsakayuri.music.ui.DesktopLyricsOptions
+import cn.amsakayuri.music.ui.PlayerTheme
 import cn.amsakayuri.music.ui.VersionUpdateSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -58,6 +60,13 @@ fun main() = application {
     val initialPreferences = remember { preferences.load() }
     val themeStore = remember { DesktopThemeStore(applicationDirectory()) }
     val themeLibrary = remember { runCatching { themeStore.load(initialPreferences) } }
+    var lyricsVisible by remember { mutableStateOf(false) }
+    var lyricsOptions by remember { mutableStateOf(DesktopLyricsOptions()) }
+    var lyricsWindowState by remember { mutableStateOf<WindowState?>(null) }
+    var lyricOffsetMs by remember { mutableStateOf(initialPreferences.offsetMs) }
+    var lyricsTheme by remember {
+        mutableStateOf(themeLibrary.getOrNull()?.let { it.themes[it.activeIndex] } ?: PlayerTheme())
+    }
     val appVersion = remember { runCatching { WindowsUpdater.readVersion() }.getOrNull() }
     val updater = remember(appVersion) {
         runCatching { appVersion?.let { WindowsUpdater.forPackagedApplication(it) } }.getOrNull()
@@ -125,7 +134,9 @@ fun main() = application {
                 onThemeChange = settings::saveTheme,
                 initialThemeLibrary = themeLibrary.getOrNull(),
                 saveThemeLibrary = { library ->
-                    themeLibrary.isSuccess && runCatching { themeStore.save(library) }.isSuccess
+                    val saved = themeLibrary.isSuccess && runCatching { themeStore.save(library) }.isSuccess
+                    if (saved) lyricsTheme = library.themes[library.activeIndex]
+                    saved
                 },
                 importTheme = { chooseThemeFile(window, themeStore.directory)?.let(themeStore::importTheme) },
                 exportTheme = { theme ->
@@ -137,7 +148,10 @@ fun main() = application {
                 themeStorageWarning = if (themeLibrary.isFailure) "无法加载或创建主题库，请检查 theme 文件夹的访问权限。" else null,
                 onOpenAudioOutput = ::openWindowsVolumeMixer,
                 initialNowPlayingPreferences = initialPreferences,
-                onNowPlayingPreferences = preferences::save,
+                onNowPlayingPreferences = { updated ->
+                    lyricOffsetMs = updated.offsetMs
+                    preferences.save(updated)
+                },
                 nowPlayingFullscreen = windowState.placement == WindowPlacement.Fullscreen,
                 onToggleNowPlayingFullscreen = toggleNowPlayingFullscreen,
                 updateDialog = {
@@ -151,8 +165,24 @@ fun main() = application {
                         onCheck = updateCheck?.let { check -> { check.start(manual = true) } },
                     )
                 },
+                desktopLyricsVisible = lyricsVisible,
+                onToggleDesktopLyrics = {
+                    if (lyricsWindowState == null) {
+                        lyricsWindowState = desktopLyricsWindowState(window.graphicsConfiguration, lyricsOptions)
+                    }
+                    lyricsVisible = !lyricsVisible
+                },
             )
         }
+    }
+    if (lyricsVisible) {
+        val state = checkNotNull(lyricsWindowState)
+        DesktopLyricsWindow(
+            state, playback, neteaseAccount, lyricsTheme, lyricOffsetMs,
+            options = lyricsOptions,
+            onOptions = { lyricsOptions = it },
+            onClose = { lyricsVisible = false },
+        )
     }
 }
 

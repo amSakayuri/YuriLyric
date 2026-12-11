@@ -132,6 +132,8 @@ fun App(
     chooseLocalMusicDirectory: (String?) -> String? = { null },
     updateDialog: @Composable () -> Unit = {},
     updateSettings: @Composable () -> Unit = {},
+    desktopLyricsVisible: Boolean = false,
+    onToggleDesktopLyrics: (() -> Unit)? = null,
 ) {
     val pages = remember { mutableStateListOf(Destination(AppPage.Dashboard)) }
     val searchState = rememberSaveableStateHolder()
@@ -371,6 +373,8 @@ fun App(
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         onOpenNowPlaying = openNowPlaying,
+                        desktopLyricsVisible = desktopLyricsVisible,
+                        onToggleDesktopLyrics = onToggleDesktopLyrics,
                     )
                 }
             }

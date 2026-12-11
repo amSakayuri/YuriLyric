@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import yurilyric.shared.generated.resources.Res
+import yurilyric.shared.generated.resources.lucide_captions
 import yurilyric.shared.generated.resources.lucide_pause
 import yurilyric.shared.generated.resources.lucide_play
 import yurilyric.shared.generated.resources.lucide_skip_back
@@ -98,6 +99,8 @@ internal fun PlaybackBar(
     modifier: Modifier = Modifier,
     onOpenNowPlaying: (() -> Unit)? = null,
     songs: NeteaseSongs? = null,
+    desktopLyricsVisible: Boolean = false,
+    onToggleDesktopLyrics: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
@@ -110,7 +113,8 @@ internal fun PlaybackBar(
         color = colors.surface,
     ) {
         BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            if (maxWidth >= 810.dp) {
+            val wideLayout = if (onToggleDesktopLyrics != null) 960.dp else 810.dp
+            if (maxWidth >= wideLayout) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -119,7 +123,10 @@ internal fun PlaybackBar(
                     PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
                     TransportControls(state, onAction, Modifier.weight(1.65f))
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        PlaybackOptions(state, onAction, songs = songs)
+                        PlaybackOptions(
+                            state, onAction, songs = songs,
+                            desktopLyricsVisible = desktopLyricsVisible, onToggleDesktopLyrics = onToggleDesktopLyrics,
+                        )
                     }
                 }
             } else {
@@ -129,7 +136,10 @@ internal fun PlaybackBar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
-                        PlaybackOptions(state, onAction, songs = songs)
+                        PlaybackOptions(
+                            state, onAction, songs = songs,
+                            desktopLyricsVisible = desktopLyricsVisible, onToggleDesktopLyrics = onToggleDesktopLyrics,
+                        )
                     }
                     TransportControls(state, onAction, Modifier.fillMaxWidth())
                 }
@@ -364,6 +374,8 @@ internal fun PlaybackOptions(
     onAction: (PlaybackAction) -> Unit,
     animateIcons: Boolean = true,
     songs: NeteaseSongs? = null,
+    desktopLyricsVisible: Boolean = false,
+    onToggleDesktopLyrics: (() -> Unit)? = null,
     queue: @Composable () -> Unit = { PlaybackQueue(state, onAction, songs) },
 ) {
     val orderLabel = if (state.roaming) "漫游顺序播放" else state.order.label
@@ -395,6 +407,16 @@ internal fun PlaybackOptions(
         PlaybackQualityButton(state.quality, state.loadedQuality) { onAction(PlaybackAction.SetQuality(it)) }
         PlaybackEffectsButton(state.effects, onAction)
         PlaybackVolume(state, onAction, animateIcons)
+        if (onToggleDesktopLyrics != null) {
+            val label = if (desktopLyricsVisible) "关闭桌面歌词" else "打开桌面歌词"
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(label) } },
+                state = rememberTooltipState(),
+            ) {
+                PlaybackIconButton(Res.drawable.lucide_captions, label, onToggleDesktopLyrics, active = desktopLyricsVisible)
+            }
+        }
         queue()
     }
 }

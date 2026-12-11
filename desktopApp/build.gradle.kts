@@ -10,6 +10,7 @@ plugins {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(libs.jna.platform)
 
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutinesSwing)
@@ -18,7 +19,7 @@ dependencies {
 }
 
 val appName = "YuriLyric"
-val appVersion = "1.2.7"
+val appVersion = "1.3.0"
 
 tasks.processResources {
     val versionProperties = mapOf("appVersion" to appVersion)

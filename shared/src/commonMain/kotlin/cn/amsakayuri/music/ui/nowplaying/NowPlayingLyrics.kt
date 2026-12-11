@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,8 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.amsakayuri.music.account.LyricVoice
 import cn.amsakayuri.music.account.SyncedLyricLine
+import cn.amsakayuri.music.account.NeteaseSongs
 import cn.amsakayuri.music.account.SyncedLyricWord
 import cn.amsakayuri.music.ui.themeColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import org.jetbrains.compose.resources.Font
@@ -79,6 +82,23 @@ internal sealed interface LyricResult {
     data object Loading : LyricResult
     data object Failed : LyricResult
     data class Ready(val lines: List<SyncedLyricLine>) : LyricResult
+}
+
+@Composable
+internal fun rememberTrackLyrics(trackId: Long?, songs: NeteaseSongs?, retry: Int): LyricResult {
+    if (trackId == null || songs == null) return LyricResult.Ready(emptyList())
+    return key(trackId, songs) {
+        produceState<LyricResult>(LyricResult.Loading, retry) {
+            value = LyricResult.Loading
+            value = try {
+                LyricResult.Ready(songs.loadLyrics(trackId))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                LyricResult.Failed
+            }
+        }.value
+    }
 }
 
 private val previewLyrics = listOf(
