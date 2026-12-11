@@ -15,6 +15,7 @@ import cn.amsakayuri.music.ui.PlaybackPreferences
 import cn.amsakayuri.music.ui.PlaybackQuality
 import cn.amsakayuri.music.ui.PlaybackSpeed
 import cn.amsakayuri.music.ui.PlaybackState
+import cn.amsakayuri.music.ui.RoamingRequest
 import javafx.application.Platform
 import javafx.scene.media.Media
 import javafx.scene.media.MediaPlayer
@@ -31,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -67,6 +69,7 @@ class DesktopPlaybackController(
         currentNeteaseTrackId = restoredTrack?.display?.neteaseId,
         positionMs = resume?.positionMs ?: 0,
         nextTrackId = resume?.nextIndex?.let { tracks.getOrNull(it)?.id },
+        roaming = resume?.roaming == true && restoredTrack != null,
     ))
     override val state = playback.asStateFlow()
     private val energy = MutableStateFlow(0f)
@@ -77,6 +80,8 @@ class DesktopPlaybackController(
     private var historyIndex = -1
     private var loadJob: Job? = null
     private var coverJob: Job? = null
+    private var roamingJob: Job? = null
+    private var roamingAdvanceFrom: Long? = null
     private val albumCovers = mutableMapOf<String, ImageBitmap>()
     private val albumCoverJobs = mutableMapOf<String, Job>()
     private var shuffleNextId: Long? = null
@@ -103,7 +108,9 @@ class DesktopPlaybackController(
         scope.launch {
             var signedIn = account.profile.value != null
             account.profile.collect {
-                if (signedIn && it == null && tracks.any { it.display.neteaseId != null }) clearQueue()
+                if (signedIn && it == null) {
+                    if (tracks.any { track -> track.display.neteaseId != null }) clearQueue() else stopRoaming()
+                }
                 signedIn = it != null
             }
         }
@@ -113,6 +120,7 @@ class DesktopPlaybackController(
         val current = playback.value
         when (action) {
             is PlaybackAction.PlayNeteaseTrack -> {
+                stopRoaming()
                 var index = tracks.indexOfFirst { it.id == action.track.id }
                 if (index < 0) {
                     index = tracks.size
@@ -158,8 +166,14 @@ class DesktopPlaybackController(
                 }
             }
             is PlaybackAction.RemoveQueueTrack -> removeTrack(action.trackId)
+            is PlaybackAction.PlayRoaming -> playRoaming(action)
+            PlaybackAction.RefillRoaming -> if (current.roaming) requestRoaming()
             PlaybackAction.Next -> {
-                if (!playNextFromHistory(current)) nextIndex(current)?.let(::startTrack)
+                if (!playNextFromHistory(current)) {
+                    val next = nextIndex(current)
+                    if (next != null) startTrack(next)
+                    else if (current.roaming) requestRoaming(advanceFrom = current.currentTrack?.queueId)
+                }
             }
             PlaybackAction.Previous -> {
                 val previous = previousHistoryEntry(current)
@@ -199,7 +213,14 @@ class DesktopPlaybackController(
         }
     }
 
-    private fun replaceQueue(queue: List<QueueTrack>, index: Int, shuffle: Boolean, sourcePlaylistId: Long? = null) {
+    private fun replaceQueue(
+        queue: List<QueueTrack>,
+        index: Int,
+        shuffle: Boolean,
+        sourcePlaylistId: Long? = null,
+        roaming: Boolean = false,
+    ) {
+        if (!roaming) stopRoaming()
         this.sourcePlaylistId = sourcePlaylistId
         tracks.clear()
         tracks.addAll(queue)
@@ -209,7 +230,70 @@ class DesktopPlaybackController(
             playback.value.order == PlaybackOrder.RepeatAll -> PlaybackOrder.RepeatAll
             else -> PlaybackOrder.Sequential
         }
-        startTrack(index, replacementQueue = queue.map { it.display }, order = order)
+        startTrack(index, replacementQueue = queue.map { it.display },
+            order = if (roaming) playback.value.order else order, roaming = roaming)
+    }
+
+    private fun playRoaming(action: PlaybackAction.PlayRoaming) {
+        if (playback.value.roaming) {
+            val index = action.startTrackId?.let { id -> tracks.indexOfFirst { it.id == id } } ?: 0
+            startTrack(index)
+            return
+        }
+        val batch = action.tracks.distinctBy { it.id }
+        val index = action.startTrackId?.let { id -> batch.indexOfFirst { it.id == id } } ?: 0
+        if (index !in batch.indices) return
+        val queue = batch.map { track ->
+            QueueTrack(track.presentation(action.startCover.takeIf { track.id == batch[index].id }))
+        }
+        replaceQueue(queue, index, shuffle = false, roaming = true)
+    }
+
+    private fun requestRoaming(advanceFrom: Long? = null) {
+        if (advanceFrom != null) roamingAdvanceFrom = advanceFrom
+        if (roamingJob?.isActive == true) return
+        playback.update { it.copy(roamingRequest = RoamingRequest.Loading) }
+        roamingJob = scope.launch {
+            try {
+                val batch = account.loadRoamingTracks()
+                ensureActive()
+                val existingIds = tracks.mapTo(HashSet()) { it.id }
+                val additions = batch.filter { it.id !in existingIds }.map { QueueTrack(it.presentation()) }
+                if (additions.isEmpty()) playback.update { it.copy(roamingRequest = RoamingRequest.Empty) }
+                else appendRoamingTracks(additions)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                playback.update { it.copy(roamingRequest = RoamingRequest.Failed) }
+            } finally {
+                if (currentCoroutineContext().isActive) {
+                    roamingJob = null
+                    roamingAdvanceFrom = null
+                    playback.update { state ->
+                        if (state.roamingRequest == RoamingRequest.Loading) state.copy(roamingRequest = RoamingRequest.Idle) else state
+                    }
+                }
+            }
+        }
+    }
+
+    private fun appendRoamingTracks(additions: List<QueueTrack>) {
+        val current = playback.value
+        val advance = roamingAdvanceFrom != null && roamingAdvanceFrom == current.currentTrack?.queueId
+        val trim = (current.currentIndex - 12).coerceAtLeast(0)
+        tracks.subList(0, trim).clear()
+        tracks.addAll(additions)
+        playback.update {
+            it.copy(queue = it.queue.drop(trim) + additions.map { track -> track.display }, currentIndex = it.currentIndex - trim)
+        }
+        if (advance) nextIndex(playback.value)?.let(::startTrack)
+    }
+
+    private fun stopRoaming() {
+        roamingJob?.cancel()
+        roamingJob = null
+        roamingAdvanceFrom = null
+        playback.update { it.copy(roaming = false, roamingRequest = RoamingRequest.Idle) }
     }
 
     private fun moveTrack(trackId: Long, targetId: Long) {
@@ -285,8 +369,11 @@ class DesktopPlaybackController(
         initialPositionMs: Long = 0,
         playWhenReady: Boolean = true,
         qualityCeiling: PlaybackQuality = playback.value.quality,
+        roaming: Boolean = playback.value.roaming,
     ) {
         val track = tracks.getOrNull(index) ?: return
+        if (!roaming && roamingJob != null) stopRoaming()
+        roamingAdvanceFrom = null
         if (replacementQueue != null || track.id != playback.value.currentTrack?.queueId) shuffleNextId = null
         resumePending = false
         playOnLoad = playWhenReady
@@ -304,6 +391,7 @@ class DesktopPlaybackController(
                 loadedQuality = null,
                 nextTrackId = it.nextTrackId.takeUnless { replacementQueue != null || it == track.id },
                 albumArtwork = albumCovers[track.display.coverUrl],
+                roaming = roaming,
             )
         }
         loadCover(track.display.coverUrl, request)
@@ -489,8 +577,12 @@ class DesktopPlaybackController(
             }
             next.setOnPlaying {
                 notifyOnUi(request) {
-                    settings.currentTrack?.queueId?.let(::recordPlayedTrack)
+                    val current = playback.value
+                    if (!current.roaming) settings.currentTrack?.queueId?.let(::recordPlayedTrack)
                     playback.update { it.copy(playing = true, loading = false) }
+                    if (current.roaming && current.roamingRequest == RoamingRequest.Idle && current.currentIndex >= tracks.lastIndex - 1) {
+                        requestRoaming()
+                    }
                 }
             }
             next.setOnPaused {
@@ -582,12 +674,13 @@ class DesktopPlaybackController(
     private fun endTrack() {
         val current = playback.value
         if (playNextFromHistory(current)) return
-        val next = if (current.order == PlaybackOrder.RepeatOne && current.nextTrackId == null) {
+        val next = if (!current.roaming && current.order == PlaybackOrder.RepeatOne && current.nextTrackId == null) {
             current.currentIndex
         } else nextIndex(current)
         when {
-            next == null -> playback.update {
-                it.copy(playing = false, positionMs = it.currentTrack?.durationMs ?: it.positionMs)
+            next == null -> {
+                playback.update { it.copy(playing = false, positionMs = it.currentTrack?.durationMs ?: it.positionMs) }
+                if (current.roaming) requestRoaming(advanceFrom = current.currentTrack?.queueId)
             }
             next == current.currentIndex -> onFx { player?.let { restart(it); it.play() } }
             else -> startTrack(next)
@@ -598,6 +691,7 @@ class DesktopPlaybackController(
         val next = current.nextTrackId?.let { id -> tracks.indexOfFirst { it.id == id } } ?: -1
         if (next >= 0) return next
         val following = current.currentIndex + 1
+        if (current.roaming) return following.takeIf { it in tracks.indices }
         return when {
             current.order == PlaybackOrder.Shuffle -> {
                 // Keep the random choice so preloading and playback target the same track.
@@ -612,6 +706,7 @@ class DesktopPlaybackController(
     }
 
     private fun previousIndex(current: PlaybackState): Int? = when {
+        current.roaming -> (current.currentIndex - 1).takeIf { it in tracks.indices }
         current.order == PlaybackOrder.Shuffle -> null
         current.currentIndex > 0 -> current.currentIndex - 1
         current.currentIndex == 0 && current.order == PlaybackOrder.RepeatAll && tracks.size > 1 -> tracks.lastIndex
@@ -619,7 +714,7 @@ class DesktopPlaybackController(
     }
 
     private fun previousHistoryEntry(current: PlaybackState): Pair<Int, Int>? =
-        if (current.order == PlaybackOrder.Shuffle) historyEntry(historyIndex downTo 0, current.currentTrack?.queueId)
+        if (!current.roaming && current.order == PlaybackOrder.Shuffle) historyEntry(historyIndex downTo 0, current.currentTrack?.queueId)
         else null
 
     private fun playNextFromHistory(current: PlaybackState): Boolean {
@@ -631,7 +726,7 @@ class DesktopPlaybackController(
 
     private fun nextHistoryEntry(current: PlaybackState): Pair<Int, Int>? {
         val trackId = current.currentTrack?.queueId ?: return null
-        if (current.order != PlaybackOrder.Shuffle || current.nextTrackId != null ||
+        if (current.roaming || current.order != PlaybackOrder.Shuffle || current.nextTrackId != null ||
             playedTrackIds.getOrNull(historyIndex) != trackId
         ) return null
         return historyEntry(historyIndex + 1..playedTrackIds.lastIndex, trackId)
@@ -703,10 +798,19 @@ class DesktopPlaybackController(
 
     private fun playbackFailed(request: Int) {
         if (request != generation) return
+        val current = playback.value
+        if (current.roaming && playOnLoad) {
+            val next = nextIndex(current)
+            if (next != null) {
+                startTrack(next)
+                return
+            }
+        }
         playback.update { it.copy(playing = false, loading = false, error = "无法播放这首歌曲", loadedQuality = null) }
     }
 
     private fun clearQueue() {
+        stopRoaming()
         sourcePlaylistId = null
         resumePending = false
         generation++
@@ -740,7 +844,7 @@ class DesktopPlaybackController(
             ))
         }
         return PlaybackResume(queue, current.currentIndex, current.positionMs, sourcePlaylistId,
-            current.nextTrackId?.let { id -> tracks.indexOfFirst { it.id == id }.takeIf { it >= 0 } })
+            current.nextTrackId?.let { id -> tracks.indexOfFirst { it.id == id }.takeIf { it >= 0 } }, roaming = current.roaming)
     }
 
     fun close() {

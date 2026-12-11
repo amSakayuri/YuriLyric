@@ -234,7 +234,7 @@ internal fun TransportControls(
                 animateIcon = animatePlayIcon,
                 prominent = true,
             )
-            PlaybackIconButton(Res.drawable.lucide_skip_forward, "下一首", { onAction(PlaybackAction.Next) }, enabled = canSkip)
+            PlaybackIconButton(Res.drawable.lucide_skip_forward, "下一首", { onAction(PlaybackAction.Next) }, enabled = canSkip || state.roaming)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -366,7 +366,7 @@ internal fun PlaybackOptions(
     songs: NeteaseSongs? = null,
     queue: @Composable () -> Unit = { PlaybackQueue(state, onAction, songs) },
 ) {
-    val orderLabel = state.order.label
+    val orderLabel = if (state.roaming) "漫游顺序播放" else state.order.label
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -386,7 +386,8 @@ internal fun PlaybackOptions(
             PlaybackIconButton(
                 label = orderLabel,
                 onClick = { onAction(PlaybackAction.CycleOrder) },
-                active = state.order != PlaybackOrder.Sequential,
+                active = !state.roaming && state.order != PlaybackOrder.Sequential,
+                enabled = !state.roaming,
             ) {
                 PlaybackOrderIcon(state.order, animateIcons)
             }

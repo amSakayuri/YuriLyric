@@ -15,6 +15,7 @@ data class PlaybackResume(
     val positionMs: Long,
     val sourcePlaylistId: Long? = null,
     val nextIndex: Int? = null,
+    val roaming: Boolean = false,
 )
 
 data class PlaybackResumeTrack(

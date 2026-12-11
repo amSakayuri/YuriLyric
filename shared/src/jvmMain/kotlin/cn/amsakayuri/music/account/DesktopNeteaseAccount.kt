@@ -177,6 +177,23 @@ class DesktopNeteaseAccount internal constructor(
     override suspend fun loadPlaylistCover(url: String): ImageBitmap? =
         loadCachedArtwork(url, size = 320)
 
+    override suspend fun loadDailyRecommendations(): List<NeteasePlaylistTrack> = recommendationRequest {
+        getDailyRecommendSongs().mapNotNull { track ->
+            val id = track.id.toLongOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            if (track.name.isBlank()) return@mapNotNull null
+            NeteasePlaylistTrack(id, track.name, track.artists, track.album, track.coverUrl, track.durationMs.coerceAtLeast(0))
+        }.distinctBy { it.id }
+    }
+
+    override suspend fun loadRoamingTracks(): List<NeteasePlaylistTrack> = recommendationRequest { fetchRoamingTracks() }
+
+    private suspend fun recommendationRequest(request: NeteaseMusicApi.() -> List<NeteasePlaylistTrack>): List<NeteasePlaylistTrack> {
+        val active = sessionLock.withLock { checkNotNull(session) { "NetEase account is signed out" } }
+        val result = withContext(Dispatchers.IO) { active.client.request() }
+        check(sessionLock.withLock { session === active }) { "NetEase account session changed" }
+        return result
+    }
+
     private suspend fun loadCachedArtwork(url: String, size: Int): ImageBitmap? {
         val key = url to size
         synchronized(artworkCache) { artworkCache[key] }?.let { return it }

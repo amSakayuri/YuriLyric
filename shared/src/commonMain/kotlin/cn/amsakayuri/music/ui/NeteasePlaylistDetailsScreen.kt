@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import cn.amsakayuri.music.account.NeteaseAccount
 import cn.amsakayuri.music.account.NeteasePlaylist
 import cn.amsakayuri.music.account.NeteasePlaylistTrack
+import cn.amsakayuri.music.account.NeteasePlaylists
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,14 +87,6 @@ internal fun NeteasePlaylistDetailsScreen(
     var failed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    var order by remember { mutableStateOf(TrackOrder.Playlist) }
-    var likeError by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val likedTracks by account.likedTrackIds.collectAsState()
-    val playing by remember(playback) {
-        playback.state.map { PlayingTrack(it.currentNeteaseTrackId, it.playing) }.distinctUntilChanged()
-    }.collectAsState(PlayingTrack(null, false))
     LaunchedEffect(account, playlist.id, attempt) {
         failed = false
         loading = true
@@ -121,19 +115,60 @@ internal fun NeteasePlaylistDetailsScreen(
         }
     }
 
-    val cover by produceState<ImageBitmap?>(null, account, current.coverUrl) {
-        val url = current.coverUrl
-        value = if (url != null) account.loadPlaylistCover(url) else null
-    }
     val tracks = loadedTracks.toList()
-    fun playPlaylist(shuffle: Boolean, startTrackId: Long? = null, startCover: ImageBitmap? = null) {
-        if (onSignIn != null) {
-            onSignIn()
-            return
-        }
+    NeteaseTrackListScreen(
+        title = current.name,
+        coverUrl = current.coverUrl,
+        trackCount = current.trackCount,
+        tracks = tracks,
+        account = account,
+        playback = playback,
+        loading = loading,
+        status = when {
+            failed -> "无法加载歌单歌曲"
+            pendingPlay != null -> "正在准备完整播放队列…"
+            else -> null
+        },
+        onRefresh = { attempt++ },
+        onRetry = if (failed) ({ attempt++ }) else null,
+        onSignIn = onSignIn,
+    ) { shuffle, startTrackId, startCover ->
         val command = PlaybackAction.PlayNeteasePlaylist(tracks, shuffle, startTrackId, startCover, sourcePlaylistId = current.id)
         if (complete) playback.perform(command)
         else if (loading) pendingPlay = command
+    }
+}
+
+@Composable
+internal fun NeteaseTrackListScreen(
+    title: String,
+    coverUrl: String?,
+    trackCount: Int,
+    tracks: List<NeteasePlaylistTrack>,
+    account: NeteaseAccount,
+    playback: PlaybackController,
+    loading: Boolean,
+    status: String?,
+    onRefresh: (() -> Unit)?,
+    onRetry: (() -> Unit)? = null,
+    onSignIn: (() -> Unit)? = null,
+    roaming: Boolean = false,
+    onPlay: (shuffle: Boolean, startTrackId: Long?, startCover: ImageBitmap?) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var order by remember { mutableStateOf(TrackOrder.Playlist) }
+    var likeError by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val likedTracks by account.likedTrackIds.collectAsState()
+    val playing by remember(playback, roaming) {
+        playback.state.map { state ->
+            val trackId = if (!roaming || state.roaming) state.currentNeteaseTrackId else null
+            PlayingTrack(trackId, state.playing)
+        }.distinctUntilChanged()
+    }.collectAsState(PlayingTrack(null, false))
+    val cover = rememberPlaylistCover(account, coverUrl)
+    fun playPlaylist(shuffle: Boolean, startTrackId: Long? = null, startCover: ImageBitmap? = null) {
+        if (onSignIn != null) onSignIn() else onPlay(shuffle, startTrackId, startCover)
     }
     val displayed by produceState(tracks, tracks, query, order) {
         val term = query.trim()
@@ -166,13 +201,13 @@ internal fun NeteasePlaylistDetailsScreen(
                     TrackArtwork(cover, Modifier.size(if (wide) 152.dp else 96.dp), cornerRadius = 14.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            current.name,
+                            title,
                             style = if (wide) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text("共 ${current.trackCount} 首歌曲", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text("共 $trackCount 首歌曲", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = { playPlaylist(shuffle = false) },
@@ -180,15 +215,17 @@ internal fun NeteasePlaylistDetailsScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
                                 Icon(painterResource(Res.drawable.lucide_play), null, Modifier.size(15.dp))
-                                Text("播放全部", Modifier.padding(start = 5.dp))
+                                Text(if (roaming) "播放漫游" else "播放全部", Modifier.padding(start = 5.dp))
                             }
-                            FilledTonalButton(
-                                onClick = { playPlaylist(shuffle = true) },
-                                enabled = tracks.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 10.dp),
-                            ) {
-                                Icon(painterResource(Res.drawable.lucide_shuffle), null, Modifier.size(15.dp))
-                                Text("随机", Modifier.padding(start = 5.dp))
+                            if (!roaming) {
+                                FilledTonalButton(
+                                    onClick = { playPlaylist(shuffle = true) },
+                                    enabled = tracks.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                ) {
+                                    Icon(painterResource(Res.drawable.lucide_shuffle), null, Modifier.size(15.dp))
+                                    Text("随机", Modifier.padding(start = 5.dp))
+                                }
                             }
                         }
                     }
@@ -217,22 +254,24 @@ internal fun NeteasePlaylistDetailsScreen(
                             shape = RoundedCornerShape(12.dp),
                         )
                         TrackOrderMenu(order) { order = it }
-                        if (wide) TextButton(onClick = { attempt++ }, enabled = !loading) { Text("刷新") }
+                        if (wide && onRefresh != null) TextButton(onClick = onRefresh, enabled = !loading) { Text("刷新") }
                     }
                 }
             }
-            if (failed || pendingPlay != null || displayed.isEmpty() || likeError) {
+            if (status != null || displayed.isEmpty() || likeError) {
                 item {
-                    val label = when {
-                        failed -> "无法加载歌单歌曲"
-                        pendingPlay != null -> "正在准备完整播放队列…"
+                    val label = status ?: when {
                         loading -> "正在加载歌曲…"
                         likeError -> "未能更新喜欢状态，请重试"
                         tracks.isEmpty() -> "此歌单暂无可显示的歌曲"
                         else -> "没有匹配的歌曲"
                     }
                     Text(label, Modifier.padding(vertical = 5.dp), color = colors.onSurfaceVariant)
-                    if (failed) TextButton(onClick = { attempt++ }) { Text("重试") }
+                    if (onRetry != null) TextButton(onClick = onRetry) { Text("重试") }
+                    if (onSignIn != null && tracks.isEmpty()) TextButton(onClick = onSignIn) { Text("登录网易云音乐") }
+                    if (onRefresh != null && !loading && onRetry == null && tracks.isEmpty()) {
+                        TextButton(onClick = onRefresh) { Text("刷新") }
+                    }
                 }
             }
             items(displayed) { track ->
@@ -268,6 +307,14 @@ internal fun NeteasePlaylistDetailsScreen(
 }
 
 @Composable
+internal fun rememberPlaylistCover(account: NeteasePlaylists, coverUrl: String?): ImageBitmap? {
+    val url = coverUrl?.takeIf(String::isNotBlank) ?: return null
+    return key(account, url) {
+        produceState<ImageBitmap?>(null) { value = account.loadPlaylistCover(url) }.value
+    }
+}
+
+@Composable
 private fun TrackOrderMenu(order: TrackOrder, onChange: (TrackOrder) -> Unit) {
     FloatingSelect("歌曲排序", order, TrackOrder.entries.map { SelectOption(it, it.label) }, onChange)
 }
@@ -284,8 +331,10 @@ private fun PlaylistTrackCard(
     onPause: () -> Unit,
     onToggleLike: () -> Unit,
 ) {
-    val cover by produceState<ImageBitmap?>(null, account, track.coverUrl) {
-        value = track.coverUrl?.let { account.loadTrackCover(it) }
+    val cover = track.coverUrl?.let { url ->
+        key(account, url) {
+            produceState<ImageBitmap?>(null) { value = account.loadTrackCover(url) }.value
+        }
     }
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }

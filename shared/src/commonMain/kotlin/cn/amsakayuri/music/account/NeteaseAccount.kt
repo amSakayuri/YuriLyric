@@ -16,4 +16,6 @@ interface NeteaseAccount : NeteasePlaylists, NeteaseSongs {
     val profile: StateFlow<NeteaseProfile?>
     fun signIn(): Flow<NeteaseQrStatus>
     suspend fun signOut()
+    suspend fun loadDailyRecommendations(): List<NeteasePlaylistTrack>
+    suspend fun loadRoamingTracks(): List<NeteasePlaylistTrack>
 }

@@ -1,6 +1,7 @@
 package cn.amsakayuri.music.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
+import cn.amsakayuri.music.account.NeteasePlaylistTrack
 
 data class DashboardTrack(
     val title: String,
@@ -12,6 +13,11 @@ data class DashboardTrack(
     val album: String = "",
     val queueId: Long? = neteaseId,
 )
+
+internal fun DashboardTrack.toNeteaseTrack(): NeteasePlaylistTrack? =
+    neteaseId?.takeIf { it > 0 }?.let { id ->
+        NeteasePlaylistTrack(id, title, artist, album, coverUrl, durationMs)
+    }
 
 data class DashboardState(
     val currentTrack: DashboardTrack? = null,

@@ -14,6 +14,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import top.fpsmaster.music.http.MusicHttp
 
 class DesktopPlaybackResumeStoreTest {
@@ -55,6 +56,24 @@ class DesktopPlaybackResumeStoreTest {
             assertEquals(4_321L, reopened.state.value.positionMs)
             reopened.perform(PlaybackAction.Previous)
             assertEquals(1L, reopened.state.value.currentTrack?.neteaseId)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun startsRoamingFromTheSelectedSongInTheShownBatch() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            val account = DesktopNeteaseAccount(scope, MusicHttp())
+            val playback = DesktopPlaybackController(scope, account)
+            val batch = listOf(checkNotNull(first.track), checkNotNull(second.track))
+            playback.perform(PlaybackAction.PlayRoaming(batch, startTrackId = 2))
+
+            val snapshot = assertNotNull(playback.resumeSnapshot())
+            assertEquals(listOf(first, second), snapshot.queue)
+            assertEquals(1, snapshot.currentIndex)
+            assertTrue(snapshot.roaming)
         } finally {
             scope.cancel()
         }

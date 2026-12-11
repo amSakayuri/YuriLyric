@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,10 +44,14 @@ import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.account.NeteaseSearch
 import cn.amsakayuri.music.account.NeteaseSearchHit
 import cn.amsakayuri.music.ui.DashboardScreen
+import cn.amsakayuri.music.ui.DashboardDiscovery
 import cn.amsakayuri.music.ui.AppSettingsScreen
 import cn.amsakayuri.music.ui.AppThemeMode
 import cn.amsakayuri.music.ui.DashboardState
 import cn.amsakayuri.music.ui.DashboardTrack
+import cn.amsakayuri.music.ui.DiscoveryPlaylist
+import cn.amsakayuri.music.ui.DiscoveryPlaylistScreen
+import cn.amsakayuri.music.ui.DiscoveryTracks
 import cn.amsakayuri.music.ui.IdlePlaybackController
 import cn.amsakayuri.music.ui.ImmersiveColorRole
 import cn.amsakayuri.music.ui.ListeningHistoryScreen
@@ -70,6 +75,9 @@ import cn.amsakayuri.music.ui.TitleBar
 import cn.amsakayuri.music.ui.YuriLyricTheme
 import cn.amsakayuri.music.ui.nowplaying.NowPlayingPreferences
 import cn.amsakayuri.music.ui.nowplaying.NowPlayingScreen
+import cn.amsakayuri.music.ui.rememberActiveRoaming
+import cn.amsakayuri.music.ui.rememberDiscoveryTracks
+import cn.amsakayuri.music.ui.toNeteaseTrack
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -89,6 +97,7 @@ private data class Destination(
     val page: AppPage,
     val playlistId: Long? = null,
     val searchDetail: NeteaseSearchHit.Detail? = null,
+    val discovery: DiscoveryPlaylist? = null,
 )
 
 private val NowPlayingEntrance = slideInVertically(
@@ -140,23 +149,32 @@ fun App(
     val playlists = neteaseAccount?.playlistState?.collectAsState()?.value ?: NeteasePlaylistState()
     val accountScope = rememberCoroutineScope()
     val playback = playbackController ?: remember { IdlePlaybackController() }
+    val signedIn = profile != null
+    val discoveryAccount = neteaseAccount?.takeIf { signedIn && playbackController != null }
+    var dailyAttempt by remember(neteaseAccount, signedIn) { mutableIntStateOf(0) }
+    var roamingAttempt by remember(neteaseAccount, signedIn) { mutableIntStateOf(0) }
+    val activeRoaming = if (discoveryAccount != null) rememberActiveRoaming(playback) else null
+    val dailyTracks = if (discoveryAccount != null) {
+        rememberDiscoveryTracks(discoveryAccount, DiscoveryPlaylist.Daily, dailyAttempt)
+    } else DiscoveryTracks()
+    val roamingTracks = activeRoaming ?: if (discoveryAccount != null) {
+        rememberDiscoveryTracks(discoveryAccount, DiscoveryPlaylist.Roaming, roamingAttempt)
+    } else DiscoveryTracks()
+    fun refreshDiscovery(playlist: DiscoveryPlaylist) {
+        when (playlist) {
+            DiscoveryPlaylist.Daily -> dailyAttempt++
+            DiscoveryPlaylist.Roaming -> {
+                if (activeRoaming != null) playback.perform(PlaybackAction.RefillRoaming) else roamingAttempt++
+            }
+        }
+    }
     val playRecentTrack: ((DashboardTrack) -> Unit)? = if (playbackController != null && neteaseAccount != null) {
         play@{ track ->
-            val id = track.neteaseId?.takeIf { it > 0 } ?: return@play
+            val song = track.toNeteaseTrack() ?: return@play
             if (profile == null) {
                 loginOpen = true
             } else {
-                playback.perform(PlaybackAction.PlayNeteaseTrack(
-                    track = NeteasePlaylistTrack(
-                        id = id,
-                        title = track.title,
-                        artist = track.artist,
-                        album = track.album,
-                        coverUrl = track.coverUrl,
-                        durationMs = track.durationMs,
-                    ),
-                    cover = track.artwork,
-                ))
+                playback.perform(PlaybackAction.PlayNeteaseTrack(song, cover = track.artwork))
             }
         }
     } else null
@@ -233,7 +251,21 @@ fun App(
                         modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
                     )
                     Box(Modifier.weight(1f).fillMaxHeight()) {
-                        if (currentPage == AppPage.Dashboard) {
+                        val discovery = destination.discovery
+                        if (discovery != null && neteaseAccount != null) {
+                            key(discovery, signedIn) {
+                                val content = when {
+                                    !signedIn -> DiscoveryTracks(status = "登录后查看${discovery.title}")
+                                    discovery == DiscoveryPlaylist.Daily -> dailyTracks
+                                    else -> roamingTracks
+                                }
+                                DiscoveryPlaylistScreen(
+                                    discovery, content, neteaseAccount, playback,
+                                    onRefresh = if (signedIn) ({ refreshDiscovery(discovery) }) else null,
+                                    onSignIn = if (signedIn) null else ({ loginOpen = true }),
+                                )
+                            }
+                        } else if (currentPage == AppPage.Dashboard) {
                             val history = listeningHistory?.collectAsState()?.value
                             val currentTrack by remember(playback) {
                                 playback.state.map { it.currentTrack }.distinctUntilChanged()
@@ -249,6 +281,18 @@ fun App(
                                 onPlayTrack = playRecentTrack,
                                 durationStatistics = history?.durationStatistics,
                                 genreDurations = history?.genreDurations.orEmpty(),
+                                discovery = {
+                                    if (neteaseAccount != null && playbackController != null) {
+                                        DashboardDiscovery(neteaseAccount, signedIn, dailyTracks, roamingTracks) { playlist ->
+                                            if (signedIn) {
+                                                if (playlist == DiscoveryPlaylist.Daily && !dailyTracks.loading) refreshDiscovery(playlist)
+                                                open(Destination(AppPage.Dashboard, discovery = playlist))
+                                            } else {
+                                                loginOpen = true
+                                            }
+                                        }
+                                    }
+                                },
                             )
                         } else if (currentPage == AppPage.Search) {
                             val search = neteaseAccount as? NeteaseSearch

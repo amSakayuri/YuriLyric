@@ -51,6 +51,8 @@ data class PlaybackPreferences(
     val effects: AudioEffects = AudioEffects(),
 )
 
+enum class RoamingRequest { Idle, Loading, Empty, Failed }
+
 data class PlaybackState(
     val queue: List<DashboardTrack> = emptyList(),
     val currentIndex: Int = -1,
@@ -69,6 +71,8 @@ data class PlaybackState(
     val loadedQuality: PlaybackQuality? = null,
     val effects: AudioEffects = AudioEffects(),
     val albumArtwork: ImageBitmap? = null,
+    val roaming: Boolean = false,
+    val roamingRequest: RoamingRequest = RoamingRequest.Idle,
 ) {
     val currentTrack: DashboardTrack? get() = queue.getOrNull(currentIndex)
     val preferences: PlaybackPreferences get() = PlaybackPreferences(volume, muted, order, quality, speed, effects)
@@ -82,6 +86,7 @@ sealed interface PlaybackAction {
     data object TogglePlaying : PlaybackAction
     data object Previous : PlaybackAction
     data object Next : PlaybackAction
+    data object RefillRoaming : PlaybackAction
     data object ToggleLike : PlaybackAction
     data object CycleOrder : PlaybackAction
     data class SetOrder(val order: PlaybackOrder) : PlaybackAction
@@ -101,6 +106,11 @@ sealed interface PlaybackAction {
     data class RemoveQueueTrack(val trackId: Long) : PlaybackAction
     data class PlayNeteaseTrack(val track: NeteasePlaylistTrack, val cover: ImageBitmap? = null) : PlaybackAction
     data class PlayLocalPlaylist(val tracks: List<LocalMusicTrack>, val startIndex: Int = 0) : PlaybackAction
+    data class PlayRoaming(
+        val tracks: List<NeteasePlaylistTrack>,
+        val startTrackId: Long? = null,
+        val startCover: ImageBitmap? = null,
+    ) : PlaybackAction
     data class PlayNeteasePlaylist(
         val tracks: List<NeteasePlaylistTrack>,
         val shuffle: Boolean,

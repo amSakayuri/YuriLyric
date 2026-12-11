@@ -55,6 +55,7 @@ internal fun DashboardScreen(
     onPlayTrack: ((DashboardTrack) -> Unit)? = null,
     durationStatistics: ListeningDurationStatistics? = null,
     genreDurations: List<ListeningGenreDuration> = emptyList(),
+    discovery: @Composable () -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxWidth < 640.dp
@@ -73,6 +74,7 @@ internal fun DashboardScreen(
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 NowPlayingBanner(state.currentTrack, compact, onOpenNowPlaying)
+                discovery()
                 ListeningStatistics(durationStatistics, genreDurations)
                 RecentTracks(state.recentTracks, recentColumns, onOpenHistory, songs, onPlayTrack)
             }
