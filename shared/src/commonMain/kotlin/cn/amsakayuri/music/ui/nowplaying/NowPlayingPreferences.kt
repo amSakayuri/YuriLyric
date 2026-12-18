@@ -37,5 +37,6 @@ data class NowPlayingPreferences(
     val romanization: Boolean = true,
     val harmony: Boolean = true,
     val wordTiming: Boolean = true,
+    val estimateTiming: Boolean = false,
     val fontWeight: LyricFontWeight = LyricFontWeight.Bold,
 )

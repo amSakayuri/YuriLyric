@@ -13,6 +13,7 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
+import cn.amsakayuri.music.ui.nowplaying.NowPlayingPreferences
 import cn.amsakayuri.music.account.NeteaseAccount
 import cn.amsakayuri.music.ui.DesktopLyrics
 import cn.amsakayuri.music.ui.DesktopLyricsOptions
@@ -67,7 +68,7 @@ internal fun ApplicationScope.DesktopLyricsWindow(
     playback: PlaybackController,
     account: NeteaseAccount,
     theme: PlayerTheme,
-    offsetMs: Int,
+    preferences: NowPlayingPreferences,
     options: DesktopLyricsOptions,
     onOptions: (DesktopLyricsOptions) -> Unit,
     onClose: () -> Unit,
@@ -111,7 +112,7 @@ internal fun ApplicationScope.DesktopLyricsWindow(
             if (top != window.y) state.position = WindowPosition(window.x.dp, top.dp)
             state.size = DpSize(state.size.width, height.dp)
         }
-        DesktopLyrics(playback, account, theme, offsetMs, hovered, options, onOptions, onClose) { modifier ->
+        DesktopLyrics(playback, account, theme, preferences, hovered, options, onOptions, onClose) { modifier ->
             WindowDraggableArea(modifier) {}
         }
     }

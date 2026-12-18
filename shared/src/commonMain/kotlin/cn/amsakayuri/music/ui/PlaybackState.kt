@@ -103,6 +103,7 @@ sealed interface PlaybackAction {
     data class PlayQueueItem(val index: Int) : PlaybackAction
     data class MoveQueueTrack(val trackId: Long, val targetId: Long) : PlaybackAction
     data class PlayNext(val trackId: Long) : PlaybackAction
+    data object ClearQueue : PlaybackAction
     data class RemoveQueueTrack(val trackId: Long) : PlaybackAction
     data class PlayNeteaseTrack(val track: NeteasePlaylistTrack, val cover: ImageBitmap? = null) : PlaybackAction
     data class PlayLocalPlaylist(val tracks: List<LocalMusicTrack>, val startIndex: Int = 0) : PlaybackAction

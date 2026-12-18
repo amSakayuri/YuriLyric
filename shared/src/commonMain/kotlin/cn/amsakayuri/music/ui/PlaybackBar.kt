@@ -98,6 +98,7 @@ internal fun PlaybackBar(
     onAction: (PlaybackAction) -> Unit,
     modifier: Modifier = Modifier,
     onOpenNowPlaying: (() -> Unit)? = null,
+    coverModifier: Modifier = Modifier,
     songs: NeteaseSongs? = null,
     desktopLyricsVisible: Boolean = false,
     onToggleDesktopLyrics: (() -> Unit)? = null,
@@ -113,16 +114,17 @@ internal fun PlaybackBar(
         color = colors.surface,
     ) {
         BoxWithConstraints(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            val wideLayout = if (onToggleDesktopLyrics != null) 960.dp else 810.dp
+            val sideWidth = if (onToggleDesktopLyrics != null) 252.dp else 216.dp
+            val wideLayout = sideWidth * 2 + 244.dp
             if (maxWidth >= wideLayout) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
-                    TransportControls(state, onAction, Modifier.weight(1.65f))
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.width(sideWidth), onOpenNowPlaying, coverModifier)
+                    TransportControls(state, onAction, Modifier.weight(1f))
+                    Box(Modifier.width(sideWidth), contentAlignment = Alignment.CenterEnd) {
                         PlaybackOptions(
                             state, onAction, songs = songs,
                             desktopLyricsVisible = desktopLyricsVisible, onToggleDesktopLyrics = onToggleDesktopLyrics,
@@ -135,7 +137,7 @@ internal fun PlaybackBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying)
+                        PlaybackTrack(state.currentTrack, state.albumArtwork, state.error, state.loading, Modifier.weight(1f), onOpenNowPlaying, coverModifier)
                         PlaybackOptions(
                             state, onAction, songs = songs,
                             desktopLyricsVisible = desktopLyricsVisible, onToggleDesktopLyrics = onToggleDesktopLyrics,
@@ -156,17 +158,18 @@ private fun PlaybackTrack(
     loading: Boolean,
     modifier: Modifier,
     open: (() -> Unit)?,
+    coverModifier: Modifier,
 ) {
+    val target = if (track != null && open != null) {
+        modifier.clip(RoundedCornerShape(8.dp)).pointerHoverIcon(PointerIcon.Hand)
+            .clickable(onClickLabel = "打开沉浸播放", onClick = open)
+    } else modifier
     Row(
-        modifier = modifier,
+        modifier = target,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val cover = if (track != null && open != null) {
-            Modifier.clip(RoundedCornerShape(8.dp)).pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClickLabel = "打开沉浸播放", onClick = open)
-        } else Modifier
-        TrackArtwork(track?.artwork ?: albumArtwork, cover.size(44.dp), cornerRadius = 8.dp)
+        TrackArtwork(albumArtwork ?: track?.artwork, coverModifier.size(44.dp), cornerRadius = 8.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = track?.title ?: "未播放",
@@ -369,6 +372,18 @@ private fun PlaybackTime(milliseconds: Long, modifier: Modifier, alignment: Text
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+internal fun PlaybackTooltip(label: String, enabled: Boolean = true, content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        enableUserInput = enabled,
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 internal fun PlaybackOptions(
     state: PlaybackState,
     onAction: (PlaybackAction) -> Unit,
@@ -383,18 +398,17 @@ internal fun PlaybackOptions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        PlaybackIconButton(
-            label = if (state.liked) "取消喜欢" else "喜欢",
-            onClick = { onAction(PlaybackAction.ToggleLike) },
-            enabled = state.currentNeteaseTrackId != null,
-        ) {
-            PlaybackHeartIcon(state.liked, animateIcons)
+        val likeLabel = if (state.liked) "取消喜欢" else "喜欢"
+        PlaybackTooltip(likeLabel, enabled = state.currentNeteaseTrackId != null) {
+            PlaybackIconButton(
+                label = likeLabel,
+                onClick = { onAction(PlaybackAction.ToggleLike) },
+                enabled = state.currentNeteaseTrackId != null,
+            ) {
+                PlaybackHeartIcon(state.liked, animateIcons)
+            }
         }
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(orderLabel) } },
-            state = rememberTooltipState(),
-        ) {
+        PlaybackTooltip(orderLabel) {
             PlaybackIconButton(
                 label = orderLabel,
                 onClick = { onAction(PlaybackAction.CycleOrder) },
@@ -409,11 +423,7 @@ internal fun PlaybackOptions(
         PlaybackVolume(state, onAction, animateIcons)
         if (onToggleDesktopLyrics != null) {
             val label = if (desktopLyricsVisible) "关闭桌面歌词" else "打开桌面歌词"
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(label) } },
-                state = rememberTooltipState(),
-            ) {
+            PlaybackTooltip(label) {
                 PlaybackIconButton(Res.drawable.lucide_captions, label, onToggleDesktopLyrics, active = desktopLyricsVisible)
             }
         }
@@ -434,12 +444,13 @@ internal fun PlaybackIconButton(
     prominent: Boolean = false,
 ) {
     PlaybackIconButton(label, onClick, modifier, enabled, active, tint, prominent) {
+        val iconSize = if (prominent) 22.dp else 18.dp
         if (animateIcon) {
-            Crossfade(icon, animationSpec = tween(160), modifier = Modifier.size(16.dp)) { drawable ->
-                Icon(painterResource(drawable), null, Modifier.size(16.dp))
+            Crossfade(icon, animationSpec = tween(160), modifier = Modifier.size(iconSize)) { drawable ->
+                Icon(painterResource(drawable), null, Modifier.size(iconSize))
             }
         } else {
-            Icon(painterResource(icon), null, Modifier.size(16.dp))
+            Icon(painterResource(icon), null, Modifier.size(iconSize))
         }
     }
 }

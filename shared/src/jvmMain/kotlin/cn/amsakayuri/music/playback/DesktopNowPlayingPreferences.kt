@@ -29,6 +29,7 @@ class DesktopNowPlayingPreferences {
                 romanization = store.getBoolean("romanization", romanization),
                 harmony = store.getBoolean("harmony", harmony),
                 wordTiming = store.getBoolean("wordTiming", wordTiming),
+                estimateTiming = store.getBoolean("estimateTiming", estimateTiming),
             )
         }
     }
@@ -51,6 +52,7 @@ class DesktopNowPlayingPreferences {
             "romanization" to romanization.toString(),
             "harmony" to harmony.toString(),
             "wordTiming" to wordTiming.toString(),
+            "estimateTiming" to estimateTiming.toString(),
         )
         for ((key, value) in values) {
             if (written[key] != value) store.put(key, value)

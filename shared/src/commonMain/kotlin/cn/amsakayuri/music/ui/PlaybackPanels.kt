@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,15 +27,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.VerticalSlider
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -52,19 +50,17 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutBoundsHolder
-import androidx.compose.ui.layout.layoutBounds
-import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import cn.amsakayuri.music.account.NeteaseSongs
+import cn.amsakayuri.music.ui.nowplaying.NowPlayingQueue
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import yurilyric.shared.generated.resources.Res
@@ -206,12 +202,7 @@ internal fun PlaybackQualityButton(
         "音质：${loadedQuality.label}（首选 ${quality.label}）"
     } else "音质：${quality.label}"
     Box {
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-            tooltip = { PlainTooltip { Text(label) } },
-            state = rememberTooltipState(),
-            enableUserInput = !expanded,
-        ) {
+        PlaybackTooltip(label, enabled = !expanded) {
             PlaybackIconButton(
                 icon = Res.drawable.lucide_audio_lines,
                 label = label,
@@ -252,70 +243,40 @@ internal fun PlaybackQualityButton(
 @Composable
 internal fun PlaybackQueue(state: PlaybackState, onAction: (PlaybackAction) -> Unit, songs: NeteaseSongs?) {
     var expanded by remember { mutableStateOf(false) }
-    val viewport = remember { LayoutBoundsHolder() }
+    val window = LocalWindowInfo.current.containerSize
+    val panelWidth = with(LocalDensity.current) { (window.width.toDp() - 24.dp).coerceIn(240.dp, 380.dp) }
+    val available = with(LocalDensity.current) { (window.height.toDp() - 160.dp).coerceIn(148.dp, 442.dp) }
+    val panelHeight = minOf(available, 76.dp + 60.dp * state.queue.size.coerceIn(1, 6))
     val colors = MaterialTheme.colorScheme
     Box {
-        PlaybackIconButton(
-            icon = Res.drawable.lucide_list_music,
-            label = "播放队列",
-            onClick = { expanded = true },
-            active = expanded,
-        )
+        val label = "播放队列"
+        PlaybackTooltip(label, enabled = !expanded) {
+            PlaybackIconButton(
+                icon = Res.drawable.lucide_list_music,
+                label = label,
+                onClick = { expanded = true },
+                active = expanded,
+            )
+        }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.width(310.dp).heightIn(max = 320.dp).layoutBounds(viewport),
-            offset = DpOffset(0.dp, (-24).dp),
-            shape = RoundedCornerShape(14.dp),
+            offset = DpOffset(0.dp, (-16).dp),
+            shape = RoundedCornerShape(16.dp),
             containerColor = colors.surfaceContainerHigh,
         ) {
-            Text(
-                "播放队列",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (state.queue.isEmpty()) {
-                Text(
-                    "队列中暂无歌曲",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
+            // Bound the lazy list inside the menu's intrinsically measured scroll container.
+            Box(Modifier.size(panelWidth, panelHeight).padding(horizontal = 10.dp)) {
+                NowPlayingQueue(
+                    queue = state.queue,
+                    songs = songs,
+                    currentIndex = state.currentIndex,
+                    nextTrackId = state.nextTrackId,
+                    playing = state.playing,
+                    onAction = onAction,
+                    onClose = { expanded = false },
+                    modifier = Modifier.fillMaxSize(),
                 )
-            } else {
-                state.queue.forEachIndexed { index, track ->
-                    val isCurrent = index == state.currentIndex
-                    DropdownMenuItem(
-                        leadingIcon = {
-                            var visible by remember { mutableStateOf(false) }
-                            TrackArtwork(
-                                track = track,
-                                songs = if (expanded && visible) songs else null,
-                                modifier = Modifier.size(34.dp).onVisibilityChanged(
-                                    minFractionVisible = 0f,
-                                    viewportBounds = viewport,
-                                ) { visible = it },
-                                cornerRadius = 6.dp,
-                            )
-                        },
-                        text = {
-                            Column {
-                                Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    track.artist,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .then(if (isCurrent) Modifier.background(colors.primaryContainer) else Modifier)
-                            .semantics { selected = isCurrent },
-                        onClick = { onAction(PlaybackAction.PlayQueueItem(index)) },
-                    )
-                }
             }
         }
     }

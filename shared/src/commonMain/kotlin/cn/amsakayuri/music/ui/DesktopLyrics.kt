@@ -65,9 +65,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.amsakayuri.music.ui.nowplaying.NowPlayingPreferences
 import cn.amsakayuri.music.account.NeteaseAccount
 import cn.amsakayuri.music.account.SyncedLyricLine
 import cn.amsakayuri.music.ui.nowplaying.LyricResult
+import cn.amsakayuri.music.ui.nowplaying.TimedLyricText
+import cn.amsakayuri.music.ui.nowplaying.rememberLyricClock
+import cn.amsakayuri.music.ui.nowplaying.withEstimatedTiming
 import cn.amsakayuri.music.ui.nowplaying.activeLyricIndex
 import cn.amsakayuri.music.ui.nowplaying.rememberTrackLyrics
 import org.jetbrains.compose.resources.DrawableResource
@@ -125,7 +129,7 @@ fun DesktopLyrics(
     playback: PlaybackController,
     account: NeteaseAccount,
     theme: PlayerTheme,
-    offsetMs: Int,
+    preferences: NowPlayingPreferences,
     hovered: Boolean,
     options: DesktopLyricsOptions,
     onOptions: (DesktopLyricsOptions) -> Unit,
@@ -138,9 +142,19 @@ fun DesktopLyrics(
     val profile by account.profile.collectAsState()
     var retry by remember(trackId) { mutableIntStateOf(0) }
     val result = rememberTrackLyrics(trackId, account.takeIf { profile != null }, retry)
-    val lines = (result as? LyricResult.Ready)?.lines.orEmpty()
-    val currentIndex by remember(lines, state, offsetMs) {
-        derivedStateOf { activeLyricIndex(lines, state.value.positionMs + offsetMs) }
+    val lines = remember(result, preferences.wordTiming, preferences.estimateTiming) {
+        (result as? LyricResult.Ready)?.lines.orEmpty()
+            .withEstimatedTiming(preferences.wordTiming && preferences.estimateTiming)
+    }
+    val playing by remember(state) { derivedStateOf { state.value.playing } }
+    val raw = remember(state) { { state.value.positionMs } }
+    val timed = preferences.wordTiming && remember(lines) { lines.any { it.words.isNotEmpty() } }
+    val clock = rememberLyricClock(playing && timed && preferences.animated, preferences.fps, raw)
+    val position = remember(clock, raw, preferences.offsetMs) {
+        { (clock.value ?: raw()) + preferences.offsetMs }
+    }
+    val currentIndex by remember(lines, position) {
+        derivedStateOf { activeLyricIndex(lines, position()) }
     }
     val colors = remember(theme) { theme.colorScheme(darkMode = true) }
     val background by animateColorAsState(
@@ -153,7 +167,7 @@ fun DesktopLyrics(
             if (!options.locked) dragArea(Modifier.matchParentSize())
             val body = Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 47.dp, bottom = 10.dp)
             if (lines.isNotEmpty()) {
-                DesktopLyricsTransition(lines, currentIndex, options, body)
+                DesktopLyricsTransition(lines, currentIndex, options, body, position.takeIf { timed }, preferences.animated)
             } else {
                 Box(body, contentAlignment = Alignment.Center) {
                     val message = when {
@@ -193,10 +207,12 @@ private fun DesktopLyricsTransition(
     currentIndex: Int,
     options: DesktopLyricsOptions,
     modifier: Modifier,
+    position: (() -> Long)?,
+    lift: Boolean,
 ) {
     if (options.lines != DesktopLyricLines.Single) {
         key(lines, options.lines) {
-            ScrollingDesktopLyrics(lines, currentIndex, options, modifier)
+            ScrollingDesktopLyrics(lines, currentIndex, options, modifier, position, lift)
         }
         return
     }
@@ -223,7 +239,7 @@ private fun DesktopLyricsTransition(
             label = "Desktop lyrics scroll",
         ) { index ->
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                DesktopLyricText(lines.getOrNull(index), 0, options, desktopLyricStyle(options))
+                DesktopLyricText(lines.getOrNull(index), 0, options, desktopLyricStyle(options), position, lift)
             }
         }
     }
@@ -235,6 +251,8 @@ private fun ScrollingDesktopLyrics(
     current: Int,
     options: DesktopLyricsOptions,
     modifier: Modifier,
+    position: (() -> Long)?,
+    lift: Boolean,
 ) {
     val list = rememberLazyListState()
     var previous by remember { mutableIntStateOf(current) }
@@ -255,7 +273,7 @@ private fun ScrollingDesktopLyrics(
                     fadeOutSpec = tween(65, easing = LinearOutSlowInEasing),
                 )
             ) {
-                DesktopLyricText(lines.getOrNull(index), index - current, options, style)
+                DesktopLyricText(lines.getOrNull(index), index - current, options, style, position, lift)
             }
         }
     }
@@ -271,7 +289,14 @@ private fun desktopLyricStyle(options: DesktopLyricsOptions): TextStyle =
     )
 
 @Composable
-private fun DesktopLyricText(line: SyncedLyricLine?, distance: Int, options: DesktopLyricsOptions, style: TextStyle) {
+private fun DesktopLyricText(
+    line: SyncedLyricLine?,
+    distance: Int,
+    options: DesktopLyricsOptions,
+    style: TextStyle,
+    position: (() -> Long)?,
+    lift: Boolean,
+) {
     val primary = MaterialTheme.colorScheme.onSurface
     val color by animateColorAsState(
         targetValue = primary.copy(alpha = when (distance) {
@@ -291,8 +316,9 @@ private fun DesktopLyricText(line: SyncedLyricLine?, distance: Int, options: Des
         )
         return
     }
-    Text(line?.text.orEmpty(), Modifier.fillMaxWidth(), color = color, style = style, textAlign = alignment)
-    val translation = line?.translation?.takeUnless { it.isBlank() || it == line.text }
+    if (line == null) return
+    TimedLyricText(line, position, color, style, alignment, lift)
+    val translation = line.translation?.takeUnless { it.isBlank() || it == line.text }
     if (translation != null) {
         val secondarySize = (options.fontSize * .62f).coerceAtLeast(12f)
         Text(

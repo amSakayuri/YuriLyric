@@ -66,6 +66,9 @@ internal fun LyricSettings(settings: NowPlayingPreferences, update: (NowPlayingP
     SettingChoice("对齐", settings.alignment, LyricAlignment.entries, { it.label }) { update(settings.copy(alignment = it)) }
     SettingSlider("歌词时间偏移", settings.offsetMs, -3000..3000, " ms", increment = 50) { update(settings.copy(offsetMs = it)) }
     SettingSwitch("逐字高亮", settings.wordTiming) { update(settings.copy(wordTiming = it)) }
+    if (settings.wordTiming) {
+        SettingSwitch("普通歌词估算高亮", settings.estimateTiming) { update(settings.copy(estimateTiming = it)) }
+    }
     SettingSwitch("翻译", settings.translation) { update(settings.copy(translation = it)) }
     SettingSwitch("罗马音", settings.romanization) { update(settings.copy(romanization = it)) }
     SettingSwitch("背景和声", settings.harmony) { update(settings.copy(harmony = it)) }

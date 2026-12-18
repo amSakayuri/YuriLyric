@@ -80,6 +80,32 @@ class DesktopPlaybackResumeStoreTest {
     }
 
     @Test
+    fun editsKeepCurrentAndNextTracksAcrossRestarts() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        try {
+            val account = DesktopNeteaseAccount(scope, MusicHttp())
+            val third = PlaybackResumeTrack(track = NeteasePlaylistTrack(3, "Third", "Artist"))
+            val initial = PlaybackResume(listOf(first, second, third), 1, 1234, sourcePlaylistId = 42)
+            val player = DesktopPlaybackController(scope, account, resume = initial)
+            player.perform(PlaybackAction.MoveQueueTrack(3, 1))
+            assertEquals(listOf(third, first, second), player.resumeSnapshot()?.queue)
+            player.perform(PlaybackAction.PlayNext(3))
+            assertEquals(listOf(first, second, third), player.resumeSnapshot()?.queue)
+            player.perform(PlaybackAction.RemoveQueueTrack(1))
+            val snapshot = assertNotNull(player.resumeSnapshot())
+            assertEquals(PlaybackResume(listOf(second, third), 0, 1234, sourcePlaylistId = 42, nextIndex = 1), snapshot)
+            val restored = DesktopPlaybackController(scope, account, resume = snapshot)
+            assertEquals(2L, restored.state.value.currentTrack?.queueId)
+            assertEquals(3L, restored.state.value.nextTrackId)
+            restored.perform(PlaybackAction.ClearQueue)
+            assertTrue(restored.state.value.queue.isEmpty())
+            assertEquals(null, restored.resumeSnapshot())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun skipsMissingLocalTracksAndRemapsTheCurrentAndNextIndices() = withResumeFile { path ->
         val local = PlaybackResumeTrack(localTrack = LocalMusicTrack(path.resolveSibling("missing.flac").toString(), "Missing", "missing.flac"))
         val store = DesktopPlaybackResumeStore(path)

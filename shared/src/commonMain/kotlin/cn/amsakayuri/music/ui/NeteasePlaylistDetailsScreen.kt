@@ -1,34 +1,47 @@
 package cn.amsakayuri.music.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,22 +53,35 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import cn.amsakayuri.music.account.NeteaseAccount
 import cn.amsakayuri.music.account.NeteasePlaylist
 import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.account.NeteasePlaylists
+import cn.amsakayuri.music.ui.nowplaying.rememberBackdropPalette
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 import yurilyric.shared.generated.resources.Res
 import yurilyric.shared.generated.resources.lucide_heart
@@ -167,6 +193,8 @@ internal fun NeteaseTrackListScreen(
         }.distinctUntilChanged()
     }.collectAsState(PlayingTrack(null, false))
     val cover = rememberPlaylistCover(account, coverUrl)
+    val list = rememberLazyListState()
+    val condensed by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
     fun playPlaylist(shuffle: Boolean, startTrackId: Long? = null, startCover: ImageBitmap? = null) {
         if (onSignIn != null) onSignIn() else onPlay(shuffle, startTrackId, startCover)
     }
@@ -185,21 +213,54 @@ internal fun NeteaseTrackListScreen(
         }
     }
     val colors = MaterialTheme.colorScheme
+    val playButton: @Composable () -> Unit = {
+        Button(
+            onClick = { playPlaylist(shuffle = false) },
+            enabled = tracks.isNotEmpty(),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+        ) {
+            Icon(painterResource(Res.drawable.lucide_play), null, Modifier.size(15.dp))
+            Text(if (roaming) "播放漫游" else "播放全部", Modifier.padding(start = 5.dp))
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 660.dp
+        val inset = if (wide) 28.dp else 16.dp
+        val coverSize = when {
+            maxWidth < 400.dp -> 72.dp
+            !wide -> 96.dp
+            maxHeight < 480.dp -> 116.dp
+            else -> 152.dp
+        }
+        val palette = rememberBackdropPalette(cover, colors.primary)
+        val tint by animateColorAsState(palette.main, tween(460), label = "Playlist tint")
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = if (wide) 28.dp else 16.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            state = list,
+            modifier = Modifier.fillMaxSize().drawBehind {
+                if (list.firstVisibleItemIndex == 0) {
+                    val height = (coverSize + 100.dp).toPx() - list.firstVisibleItemScrollOffset
+                    if (height > 0f) {
+                        drawRect(Brush.verticalGradient(listOf(tint.copy(alpha = .18f), tint.copy(alpha = 0f)),
+                            endY = height), size = Size(size.width, height))
+                    }
+                }
+            },
+            contentPadding = PaddingValues(start = inset, end = inset, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp).graphicsLayer {
+                        alpha = 1f - (list.firstVisibleItemScrollOffset / size.height).coerceIn(0f, .65f)
+                    },
                     horizontalArrangement = Arrangement.spacedBy(if (wide) 24.dp else 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TrackArtwork(cover, Modifier.size(if (wide) 152.dp else 96.dp), cornerRadius = 14.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrackArtwork(cover, Modifier.size(coverSize).dropShadow(
+                        RoundedCornerShape(14.dp), Shadow(radius = 16.dp, color = tint,
+                            offset = DpOffset(0.dp, 6.dp), alpha = .26f),
+                    ), cornerRadius = 14.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             title,
                             style = if (wide) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
@@ -208,15 +269,8 @@ internal fun NeteaseTrackListScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text("共 $trackCount 首歌曲", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { playPlaylist(shuffle = false) },
-                                enabled = tracks.isNotEmpty(),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                            ) {
-                                Icon(painterResource(Res.drawable.lucide_play), null, Modifier.size(15.dp))
-                                Text(if (roaming) "播放漫游" else "播放全部", Modifier.padding(start = 5.dp))
-                            }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            playButton()
                             if (!roaming) {
                                 FilledTonalButton(
                                     onClick = { playPlaylist(shuffle = true) },
@@ -232,6 +286,19 @@ internal fun NeteaseTrackListScreen(
                 }
             }
             if (tracks.isNotEmpty()) {
+                stickyHeader {
+                    if (condensed) {
+                        Row(
+                            Modifier.fillMaxWidth().background(colors.background).height(52.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            playButton()
+                        }
+                    }
+                }
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -274,8 +341,9 @@ internal fun NeteaseTrackListScreen(
                     }
                 }
             }
-            items(displayed) { track ->
+            itemsIndexed(displayed) { index, track ->
                 PlaylistTrackCard(
+                    number = index + 1,
                     track = track,
                     account = account,
                     wide = wide,
@@ -321,6 +389,7 @@ private fun TrackOrderMenu(order: TrackOrder, onChange: (TrackOrder) -> Unit) {
 
 @Composable
 private fun PlaylistTrackCard(
+    number: Int,
     track: NeteasePlaylistTrack,
     account: NeteaseAccount,
     wide: Boolean,
@@ -339,31 +408,49 @@ private fun PlaylistTrackCard(
     val colors = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    val button = remember { MutableInteractionSource() }
+    val buttonHover by button.collectIsHoveredAsState()
+    val buttonFocus by button.collectIsFocusedAsState()
     Surface(
         onClick = { onPlay(cover) },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = when {
-            selected -> colors.primaryContainer
+            selected -> colors.primary.copy(alpha = .09f)
             hovered -> colors.surfaceContainer
             else -> Color.Transparent
         },
         interactionSource = interactions,
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlaybackIconButton(
-                icon = if (playing) Res.drawable.lucide_pause else Res.drawable.lucide_play,
-                label = if (playing) "暂停 ${track.title}" else "播放 ${track.title}",
+            IconButton(
                 onClick = { if (playing) onPause() else onPlay(cover) },
-                active = selected,
-            )
+                modifier = Modifier.size(36.dp).semantics {
+                    contentDescription = if (playing) "暂停 ${track.title}" else "播放 ${track.title}"
+                },
+                interactionSource = button,
+            ) {
+                when {
+                    hovered || focused || buttonHover || buttonFocus || (selected && !playing) -> Icon(
+                        painterResource(if (playing) Res.drawable.lucide_pause else Res.drawable.lucide_play),
+                        null, Modifier.size(18.dp),
+                        tint = colors.primary,
+                    )
+                    playing -> PlayingBars()
+                    else -> Text(number.toString(), style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant, maxLines = 1)
+                }
+            }
             TrackArtwork(cover, Modifier.size(42.dp), cornerRadius = 7.dp)
             Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(track.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (selected) colors.primary else colors.onSurface,
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val secondary = if (wide) track.artist else listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" · ")
                 Text(secondary, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -392,6 +479,22 @@ private fun PlaylistTrackCard(
                     textAlign = TextAlign.End,
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun PlayingBars() {
+    val transition = rememberInfiniteTransition(label = "Playing track")
+    val phase by transition.animateFloat(
+        0f, 6.283185f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "Playback bars",
+    )
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(18.dp)) {
+        repeat(4) { index ->
+            val x = size.width * (index + .5f) / 4f
+            val half = size.height * (.27f + .14f * sin(phase * (1 + index % 2) + index * 1.7f))
+            drawLine(color, Offset(x, center.y - half), Offset(x, center.y + half), 2.dp.toPx(), StrokeCap.Round)
         }
     }
 }

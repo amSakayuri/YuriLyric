@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -37,34 +38,52 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
-private data class BackdropPalette(val main: Color, val accent: Color)
+internal data class BackdropPalette(val main: Color, val accent: Color, val highlight: Color)
+
+@Composable
+internal fun rememberBackdropPalette(artwork: ImageBitmap?, fallbackMain: Color): BackdropPalette {
+    val colors = MaterialTheme.colorScheme
+    val fallback = BackdropPalette(fallbackMain, lerp(colors.primary, colors.secondary, .48f), colors.secondary)
+    return produceState(fallback, artwork, fallback) {
+        value = if (artwork == null) fallback else withContext(Dispatchers.Default) { extractPalette(artwork, fallback) }
+    }.value
+}
 
 @Composable
 internal fun NowPlayingBackground(
     artwork: ImageBitmap?,
     settings: NowPlayingPreferences,
     playing: Boolean,
-    fallbackMain: Color,
+    palette: BackdropPalette,
     energy: () -> Float,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val baseShade = colors.surfaceContainerLowest
-    val fallback = BackdropPalette(fallbackMain, lerp(colors.primary, colors.secondary, .48f))
-    val palette by produceState(fallback, artwork, fallback) {
-        value = if (artwork == null) fallback else withContext(Dispatchers.Default) { extractPalette(artwork, fallback) }
+    val baseShade = MaterialTheme.colorScheme.surfaceContainerLowest
+    val easing = tween<Color>(if (settings.animated) 1000 else 0)
+    val gradient = settings.backdrop == PlayingBackdrop.Gradient
+    val tones = remember(palette, gradient, baseShade) {
+        if (gradient) palette.copy(
+            main = palette.main.limitBrightness(baseShade),
+            accent = palette.accent.limitBrightness(baseShade),
+            highlight = palette.highlight.limitBrightness(baseShade),
+        ) else palette
     }
-    val easing = tween<Color>(if (settings.animated) 480 else 0)
-    val main by animateColorAsState(palette.main, easing)
-    val accent by animateColorAsState(palette.accent, easing)
+    val main by animateColorAsState(tones.main, easing)
+    val accent by animateColorAsState(tones.accent, easing)
+    val highlight by animateColorAsState(tones.highlight, easing)
     val shade = (settings.darkness / 100f).coerceIn(.30f, .86f)
     var phase by remember { mutableFloatStateOf(0f) }
-    val moves = settings.backdrop in listOf(PlayingBackdrop.Gradient, PlayingBackdrop.Fluid, PlayingBackdrop.Audio)
-    LaunchedEffect(moves, settings.animated, playing, settings.fps, settings.animationSpeed) {
+    val moves = when (settings.backdrop) {
+        PlayingBackdrop.Gradient, PlayingBackdrop.Fluid, PlayingBackdrop.Audio -> true
+        else -> false
+    }
+    LaunchedEffect(settings.backdrop, settings.animated, playing, settings.fps, settings.animationSpeed) {
         if (!moves || !settings.animated || !playing) return@LaunchedEffect
         val step = 1000L / settings.fps.coerceIn(12, 60)
+        // One slow orbit in 32 seconds at normal speed. Keep the audio mode more responsive.
+        val period = if (settings.backdrop == PlayingBackdrop.Audio) 12_000f else 32_000f
         while (true) {
             delay(step)
-            phase = (phase + step * settings.animationSpeed / 100_000f) % (2 * PI).toFloat()
+            phase = (phase + step * settings.animationSpeed / 100f * (2 * PI).toFloat() / period) % (2 * PI).toFloat()
         }
     }
 
@@ -87,10 +106,12 @@ internal fun NowPlayingBackground(
                 val pulse = if (reactive && playing && settings.animated) energy() else 0f
                 val first = lerp(main, baseShade, shade + .10f)
                 val second = lerp(accent, baseShade, shade + .14f)
+                // Keep the lyric side darker, with the strongest colour behind the cover.
+                val lower = if (gradient) lerp(highlight, baseShade, shade + .12f) else baseShade
                 drawRect(Brush.linearGradient(
-                    listOf(first, baseShade),
-                    start = Offset(size.width * (.16f + .10f * cos(angle)), 0f),
-                    end = Offset(size.width, size.height),
+                    listOf(first, lower, baseShade),
+                    start = Offset(size.width * (.12f + .14f * cos(angle)), 0f),
+                    end = Offset(size.width * .88f, size.height * (.86f + .14f * sin(angle))),
                 ))
                 if (settings.backdrop == PlayingBackdrop.Fluid || reactive) {
                     val radius = max(size.width, size.height)
@@ -101,8 +122,10 @@ internal fun NowPlayingBackground(
                     val glow = lerp(first, main, (if (reactive) .09f else 0f) + pulse * .43f)
                     drawRect(Brush.radialGradient(listOf(glow.copy(alpha = .88f), Color.Transparent), firstCenter, radius * (.43f + .18f * pulse)))
                 } else {
-                    drawRect(Brush.radialGradient(listOf(second.copy(alpha = .74f), Color.Transparent),
-                        Offset(size.width * (.88f + .10f * sin(angle)), size.height * .1f), max(size.width, size.height) * .78f))
+                    val center = Offset(size.width * (.34f + .24f * sin(angle)), size.height * (.54f + .28f * cos(angle)))
+                    drawRect(Brush.radialGradient(
+                        listOf(second, second.copy(alpha = 0f)), center, max(size.width, size.height) * .66f,
+                    ))
                 }
             }
         }
@@ -126,11 +149,19 @@ private fun extractPalette(artwork: ImageBitmap, fallback: BackdropPalette): Bac
             bins[key] = color to (score + (bins[key]?.second ?: 0f))
         }
     }
-    val ranked = bins.values.sortedByDescending { it.second }
-    val main = ranked.firstOrNull()?.first ?: return fallback
-    val accent = ranked.drop(1).firstOrNull {
-        val color = it.first
-        abs(color.red - main.red) + abs(color.green - main.green) + abs(color.blue - main.blue) > .42f
-    }?.first ?: lerp(main, fallback.accent, .5f)
-    return BackdropPalette(main, accent)
+    val ranked = bins.values.sortedByDescending { it.second }.map { it.first }
+    val main = ranked.firstOrNull() ?: return fallback
+    val accent = ranked.firstOrNull { it.distanceTo(main) > .42f } ?: lerp(main, fallback.accent, .5f)
+    val highlight = ranked.firstOrNull { it.distanceTo(main) > .42f && it.distanceTo(accent) > .42f }
+        ?: lerp(main, accent, .5f)
+    return BackdropPalette(main, accent, highlight)
+}
+
+private fun Color.distanceTo(other: Color) =
+    abs(red - other.red) + abs(green - other.green) + abs(blue - other.blue)
+
+// Soften bright album whites before applying the user's darkness setting.
+private fun Color.limitBrightness(base: Color): Color {
+    val amount = ((luminance() - .25f) * .62f).coerceIn(0f, .5f)
+    return lerp(this, base, amount)
 }

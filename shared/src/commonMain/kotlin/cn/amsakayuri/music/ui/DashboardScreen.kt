@@ -3,6 +3,9 @@ package cn.amsakayuri.music.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,26 +14,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -45,21 +48,23 @@ import org.jetbrains.compose.resources.painterResource
 import yurilyric.shared.generated.resources.Res
 import yurilyric.shared.generated.resources.lucide_chevron_right
 import yurilyric.shared.generated.resources.lucide_list_music
+import yurilyric.shared.generated.resources.lucide_play
 
 @Composable
 internal fun DashboardScreen(
     state: DashboardState,
+    playbackLabel: String,
     onOpenHistory: () -> Unit,
     onOpenNowPlaying: (() -> Unit)? = null,
     songs: NeteaseSongs? = null,
     onPlayTrack: ((DashboardTrack) -> Unit)? = null,
     durationStatistics: ListeningDurationStatistics? = null,
     genreDurations: List<ListeningGenreDuration> = emptyList(),
-    discovery: @Composable () -> Unit = {},
+    discovery: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxWidth < 640.dp
-        val pageInset = if (compact) 16.dp else 32.dp
+        val compact = maxWidth < 800.dp || maxHeight < 540.dp
+        val pageInset = if (compact) 20.dp else 32.dp
         val recentColumns = when {
             maxWidth >= 920.dp -> 3
             maxWidth >= 560.dp -> 2
@@ -71,65 +76,54 @@ internal fun DashboardScreen(
         ) {
             Column(
                 modifier = Modifier.widthIn(max = 1160.dp).fillMaxWidth().padding(pageInset),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp),
             ) {
-                NowPlayingBanner(state.currentTrack, compact, onOpenNowPlaying)
-                discovery()
-                ListeningStatistics(durationStatistics, genreDurations)
+                if (discovery != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DiscoveryHeading(state.currentTrack, playbackLabel, onOpenNowPlaying)
+                        discovery()
+                    }
+                }
                 RecentTracks(state.recentTracks, recentColumns, onOpenHistory, songs, onPlayTrack)
+                ListeningStatistics(durationStatistics, genreDurations)
             }
         }
     }
 }
 
-@Composable
-private fun NowPlayingBanner(track: DashboardTrack?, compact: Boolean, open: (() -> Unit)?) {
-    val colors = MaterialTheme.colorScheme
-    val padding = if (compact) 18.dp else 32.dp
-    val coverSize = if (compact) 76.dp else 152.dp
-    val titleStyle = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall
+internal data class DashboardPlayback(val track: DashboardTrack?, val label: String)
 
-    Surface(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).then(
-            if (track != null && open != null) Modifier.pointerHoverIcon(PointerIcon.Hand)
-                .clickable(onClickLabel = "打开沉浸播放", onClick = open) else Modifier,
-        ),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-    ) {
-        Row(
-            modifier = Modifier.padding(padding),
-            horizontalArrangement = Arrangement.spacedBy(padding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (track != null) Box(Modifier.size(5.dp).background(colors.tertiary, CircleShape))
-                    Text("正在播放", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                }
-                Text(
-                    text = track?.title ?: "暂无播放",
-                    style = titleStyle,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (track != null) {
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+internal fun PlaybackState.dashboardPlayback() = DashboardPlayback(
+    currentTrack,
+    when {
+        error != null -> "播放失败"
+        loading -> "正在加载"
+        playing -> "正在播放"
+        else -> "已暂停"
+    },
+)
+
+@Composable
+private fun DiscoveryHeading(track: DashboardTrack?, label: String, open: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("为你推荐", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        if (track != null) {
+            Spacer(Modifier.width(16.dp))
+            Row(
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).then(
+                    if (open != null) Modifier.pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClickLabel = "打开沉浸播放", onClick = open) else Modifier,
+                ).padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                Text(track.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (open != null) Icon(painterResource(Res.drawable.lucide_chevron_right), null,
+                    Modifier.size(14.dp), tint = colors.onSurfaceVariant)
             }
-            TrackArtwork(
-                artwork = track?.artwork,
-                modifier = Modifier.size(coverSize),
-                cornerRadius = 12.dp,
-            )
         }
     }
 }
@@ -185,7 +179,7 @@ private fun RecentTracks(
                 modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 tracks.take(6).chunked(columns).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         row.forEach { track -> RecentTrack(track, songs, Modifier.weight(1f), onPlayTrack) }
@@ -204,12 +198,21 @@ private fun RecentTrack(
     modifier: Modifier,
     onPlayTrack: ((DashboardTrack) -> Unit)?,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val focused by interaction.collectIsFocusedAsState()
     Row(
-        modifier = modifier.clip(RoundedCornerShape(8.dp)).playRecentTrack(track, onPlayTrack),
+        modifier = modifier.clip(RoundedCornerShape(8.dp)).playRecentTrack(track, onPlayTrack, interaction),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TrackArtwork(track, songs, Modifier.size(44.dp))
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            TrackArtwork(track, songs, Modifier.fillMaxSize())
+            if (hovered || focused) {
+                Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = .55f), RoundedCornerShape(8.dp)))
+                Icon(painterResource(Res.drawable.lucide_play), null, Modifier.size(20.dp), tint = Color.White)
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = track.title,
@@ -229,9 +232,14 @@ private fun RecentTrack(
     }
 }
 
-internal fun Modifier.playRecentTrack(track: DashboardTrack, onPlayTrack: ((DashboardTrack) -> Unit)?): Modifier {
+internal fun Modifier.playRecentTrack(
+    track: DashboardTrack,
+    onPlayTrack: ((DashboardTrack) -> Unit)?,
+    interactionSource: MutableInteractionSource? = null,
+): Modifier {
     if (onPlayTrack == null || (track.neteaseId ?: 0L) <= 0L) return this
     return pointerHoverIcon(PointerIcon.Hand).clickable(
+        interactionSource = interactionSource,
         role = Role.Button,
         onClickLabel = "播放 ${track.title}",
     ) { onPlayTrack(track) }

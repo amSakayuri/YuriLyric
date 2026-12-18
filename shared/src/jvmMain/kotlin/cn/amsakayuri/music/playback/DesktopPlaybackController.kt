@@ -165,6 +165,7 @@ class DesktopPlaybackController(
                     playback.update { it.copy(nextTrackId = action.trackId) }
                 }
             }
+            PlaybackAction.ClearQueue -> clearQueue()
             is PlaybackAction.RemoveQueueTrack -> removeTrack(action.trackId)
             is PlaybackAction.PlayRoaming -> playRoaming(action)
             PlaybackAction.RefillRoaming -> if (current.roaming) requestRoaming()

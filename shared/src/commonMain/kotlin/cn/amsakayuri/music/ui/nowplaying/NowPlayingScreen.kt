@@ -1,5 +1,8 @@
 package cn.amsakayuri.music.ui.nowplaying
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -39,7 +43,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +91,7 @@ internal fun NowPlayingScreen(
     toggleMaximizeWindow: () -> Unit,
     closeWindow: () -> Unit,
     windowDragArea: @Composable (Modifier) -> Unit,
+    coverModifier: Modifier = Modifier,
 ) {
     val state = playback.state.collectAsState()
     val screenState by remember(state) { derivedStateOf { state.value.copy(positionMs = 0) } }
@@ -136,9 +144,9 @@ internal fun NowPlayingScreen(
                         }
                     }.focusRequester(focus).focusable(),
             ) {
-                NowPlayingBackground(
-                    artwork, settings, screenState.playing, themeColor(theme.rgb(ImmersiveColorRole.Backdrop)),
-                ) { energy.value }
+                val palette = rememberBackdropPalette(artwork, themeColor(theme.rgb(ImmersiveColorRole.Backdrop)))
+                NowPlayingBackground(artwork, settings, screenState.playing, palette) { energy.value }
+                val shadowColor = if (settings.backdrop == PlayingBackdrop.Solid) Color.Black else palette.accent
                 BoxWithConstraints(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -156,7 +164,7 @@ internal fun NowPlayingScreen(
                         Box(modifier) {
                             when (pane) {
                                 Pane.Lyrics -> key(trackId) {
-                                    val clock = rememberLyricClock(screenState.playing && hasTimedWords && settings.wordTiming && settings.animated,
+                                    val clock = rememberLyricClock(screenState.playing && (hasTimedWords || settings.estimateTiming) && settings.wordTiming && settings.animated,
                                         settings.fps, lyricsPosition)
                                     val displayedPosition = remember(clock, lyricsPosition) { { clock.value ?: lyricsPosition() } }
                                     NowPlayingLyrics(lastLyrics, settings, displayedPosition, lyricsSeek, { retry++ }, Modifier.fillMaxSize())
@@ -166,6 +174,8 @@ internal fun NowPlayingScreen(
                                     songs = songs,
                                     currentIndex = screenState.currentIndex,
                                     nextTrackId = screenState.nextTrackId,
+                                    playing = screenState.playing,
+                                    onClose = { pane = Pane.Lyrics },
                                     onAction = action,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -204,11 +214,13 @@ internal fun NowPlayingScreen(
                         if (dual) {
                             Row(stage, horizontalArrangement = Arrangement.spacedBy(horizontalInset + 10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.weight(.89f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                BoxWithConstraints(Modifier.weight(.89f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                     if (pane == Pane.Settings) {
                                         NowPlayingLyricPreview(settings, Modifier.fillMaxWidth())
                                     } else {
-                                        AlbumStage(track, stageArtwork, artworkLimit, status, compact = false)
+                                        // Reserve room for two title lines and the artist even in short windows.
+                                        val limit = minOf(artworkLimit, maxWidth, (maxHeight - 104.dp).coerceAtLeast(96.dp))
+                                        AlbumStage(track, stageArtwork, limit, status, shadowColor, settings.animated, coverModifier, compact = false)
                                     }
                                 }
                                 content(Modifier.weight(1.11f).fillMaxHeight().padding(top = if (pane == Pane.Lyrics) 0.dp else 6.dp))
@@ -217,9 +229,9 @@ internal fun NowPlayingScreen(
                             Column(stage, horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (pane == Pane.Lyrics) {
                                     if (shortWindow) {
-                                        CompactAlbumStrip(track, artwork, status)
+                                        CompactAlbumStrip(track, artwork, status, coverModifier)
                                     } else {
-                                        AlbumStage(track, stageArtwork, artworkLimit, status, compact = true)
+                                        AlbumStage(track, stageArtwork, artworkLimit, status, shadowColor, settings.animated, coverModifier, compact = true)
                                     }
                                 } else if (pane == Pane.Settings) {
                                     NowPlayingLyricPreview(settings, Modifier.weight(.65f).fillMaxWidth())
@@ -238,10 +250,10 @@ internal fun NowPlayingScreen(
 }
 
 @Composable
-private fun CompactAlbumStrip(track: DashboardTrack?, artwork: ImageBitmap?, status: String?) {
+private fun CompactAlbumStrip(track: DashboardTrack?, artwork: ImageBitmap?, status: String?, coverModifier: Modifier) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        TrackArtwork(artwork, Modifier.size(55.dp), 10.dp)
+        TrackArtwork(artwork, coverModifier.size(55.dp), 10.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(track?.title ?: "暂无播放", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (track != null) Text(status ?: track.artist, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -256,26 +268,46 @@ private fun AlbumStage(
     artwork: ImageBitmap?,
     size: Dp,
     status: String?,
+    shadowColor: Color,
+    animated: Boolean,
+    coverModifier: Modifier,
     compact: Boolean,
 ) {
-    val shape = RoundedCornerShape(if (compact) 14.dp else 22.dp)
-    Column(horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 14.dp)) {
-        TrackArtwork(
-            artwork,
-            Modifier.size(size).shadow(if (compact) 12.dp else 24.dp, shape),
-            if (compact) 14.dp else 22.dp,
-        )
+    val radius = if (compact) 12.dp else 18.dp
+    val shape = RoundedCornerShape(radius)
+    val small = compact || size < 340.dp
+    val tint by animateColorAsState(shadowColor, tween(if (animated) 600 else 0))
+    // Keep the artwork anchored when a title wraps onto a second line.
+    Column(
+        modifier = if (compact) Modifier else Modifier.heightIn(min = size + 104.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 16.dp),
+    ) {
+        Box(
+            coverModifier.size(size)
+                .dropShadow(shape, Shadow(radius = if (compact) 16.dp else 32.dp, color = tint,
+                    offset = DpOffset(0.dp, 10.dp), alpha = .24f))
+                .dropShadow(shape, Shadow(radius = 12.dp, offset = DpOffset(0.dp, 5.dp), alpha = .18f)),
+        ) {
+            if (animated && artwork != null) {
+                Crossfade(artwork, animationSpec = tween(360), label = "Album cover") { image ->
+                    TrackArtwork(image, Modifier.fillMaxSize(), radius)
+                }
+            } else {
+                TrackArtwork(artwork, Modifier.fillMaxSize(), radius)
+            }
+        }
         Column(Modifier.widthIn(max = 450.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(track?.title ?: "暂无播放", color = MaterialTheme.colorScheme.onSurface,
-                fontSize = if (compact) 18.sp else 30.sp, lineHeight = if (compact) 21.sp else 35.sp,
+                fontSize = if (compact) 18.sp else if (small) 24.sp else 30.sp,
+                lineHeight = if (compact) 21.sp else if (small) 30.sp else 35.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center)
             if (track != null) {
-                val credits = listOf(track.artist, track.album).filter(String::isNotBlank).joinToString(" · ")
+                val credits = listOf(track.artist, track.album).filter(String::isNotBlank).distinct().joinToString(" · ")
                 Text(status ?: credits, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = if (compact) 12.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = if (compact) 12.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center)
             }
         }

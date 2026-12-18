@@ -52,16 +52,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -130,6 +126,7 @@ internal fun NowPlayingLyricPreview(settings: NowPlayingPreferences, modifier: M
             )
             Column(verticalArrangement = Arrangement.spacedBy(spacing - highlightPadding * 2)) {
                 val lines = previewLyrics.filter { settings.harmony || it.voice != LyricVoice.Harmony }
+            .withEstimatedTiming(settings.wordTiming && settings.estimateTiming)
                 for ((index, line) in lines.withIndex()) {
                     LyricRow(
                         line = line,
@@ -190,8 +187,9 @@ internal fun NowPlayingLyrics(
     retry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val visible = remember(result, settings.harmony) {
+    val visible = remember(result, settings.harmony, settings.wordTiming, settings.estimateTiming) {
         (result as? LyricResult.Ready)?.lines.orEmpty().filter { settings.harmony || it.voice != LyricVoice.Harmony }
+            .withEstimatedTiming(settings.wordTiming && settings.estimateTiming)
     }
     if (visible.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -337,15 +335,6 @@ private fun LyricRow(
         line.voice == LyricVoice.Harmony -> FontWeight.Medium
         else -> FontWeight.Bold
     }
-    val text = if (active && settings.wordTiming && line.words.isNotEmpty()) {
-        val time = position()
-        buildAnnotatedString {
-            line.words.forEach { word ->
-                val amount = ((time - word.startMs).toFloat() / word.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
-                withStyle(SpanStyle(color = lerp(color.copy(alpha = .46f), color, amount))) { append(word.text) }
-            }
-        }
-    } else buildAnnotatedString { append(line.text) }
     val interactions = remember { MutableInteractionSource() }
     val hovered by interactions.collectIsHoveredAsState()
     val focused by interactions.collectIsFocusedAsState()
@@ -387,9 +376,14 @@ private fun LyricRow(
         }.then(softening).padding(vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text, Modifier.fillMaxWidth(), color = color, fontFamily = fontFamily, fontSize = textSize.sp,
-            fontWeight = fontWeight,
-            lineHeight = (textSize * 1.24f).sp, textAlign = align)
+        TimedLyricText(
+            line, position.takeIf { active && settings.wordTiming }, color,
+            MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = fontFamily, fontSize = textSize.sp, fontWeight = fontWeight,
+                lineHeight = (textSize * 1.24f).sp,
+            ),
+            align, lift = settings.animated,
+        )
         val supporting = listOfNotNull(
             line.translation.takeIf { settings.translation },
             line.romanization.takeIf { settings.romanization },

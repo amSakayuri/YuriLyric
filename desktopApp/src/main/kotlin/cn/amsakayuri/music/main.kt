@@ -63,7 +63,7 @@ fun main() = application {
     var lyricsVisible by remember { mutableStateOf(false) }
     var lyricsOptions by remember { mutableStateOf(DesktopLyricsOptions()) }
     var lyricsWindowState by remember { mutableStateOf<WindowState?>(null) }
-    var lyricOffsetMs by remember { mutableStateOf(initialPreferences.offsetMs) }
+    var lyricPreferences by remember { mutableStateOf(initialPreferences) }
     var lyricsTheme by remember {
         mutableStateOf(themeLibrary.getOrNull()?.let { it.themes[it.activeIndex] } ?: PlayerTheme())
     }
@@ -149,7 +149,7 @@ fun main() = application {
                 onOpenAudioOutput = ::openWindowsVolumeMixer,
                 initialNowPlayingPreferences = initialPreferences,
                 onNowPlayingPreferences = { updated ->
-                    lyricOffsetMs = updated.offsetMs
+                    lyricPreferences = updated
                     preferences.save(updated)
                 },
                 nowPlayingFullscreen = windowState.placement == WindowPlacement.Fullscreen,
@@ -178,7 +178,7 @@ fun main() = application {
     if (lyricsVisible) {
         val state = checkNotNull(lyricsWindowState)
         DesktopLyricsWindow(
-            state, playback, neteaseAccount, lyricsTheme, lyricOffsetMs,
+            state, playback, neteaseAccount, lyricsTheme, lyricPreferences,
             options = lyricsOptions,
             onOptions = { lyricsOptions = it },
             onClose = { lyricsVisible = false },

@@ -1,13 +1,21 @@
 package cn.amsakayuri.music
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +53,7 @@ import cn.amsakayuri.music.account.NeteasePlaylistTrack
 import cn.amsakayuri.music.account.NeteaseSearch
 import cn.amsakayuri.music.account.NeteaseSearchHit
 import cn.amsakayuri.music.ui.DashboardScreen
+import cn.amsakayuri.music.ui.dashboardPlayback
 import cn.amsakayuri.music.ui.DashboardDiscovery
 import cn.amsakayuri.music.ui.AppSettingsScreen
 import cn.amsakayuri.music.ui.AppThemeMode
@@ -100,10 +110,42 @@ private data class Destination(
     val discovery: DiscoveryPlaylist? = null,
 )
 
-private val NowPlayingEntrance = slideInVertically(
-    animationSpec = tween(380, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)),
-    initialOffsetY = { height -> height / 7 },
-) + fadeIn(tween(260))
+private val MotionEase = CubicBezierEasing(.2f, .85f, .25f, 1f)
+private val CoverBounds = BoundsTransform { _, _ -> tween(420, easing = MotionEase) }
+private object CoverKey
+
+private val Destination.isDetail: Boolean
+    get() = playlistId != null || searchDetail != null || discovery != null
+
+@Composable
+private fun PageTransition(
+    destination: Destination,
+    returning: Boolean,
+    animated: Boolean,
+    modifier: Modifier,
+    content: @Composable (Destination) -> Unit,
+) {
+    AnimatedContent(
+        targetState = destination,
+        modifier = modifier.clipToBounds(),
+        transitionSpec = {
+            val detail = if (returning) initialState.isDetail else targetState.isDetail
+            when {
+                !animated -> EnterTransition.None togetherWith ExitTransition.None
+                detail -> {
+                    val direction = if (returning) -1 else 1
+                    val duration = if (returning) 240 else 280
+                    val enter = slideInHorizontally(tween(duration, easing = MotionEase)) { direction * it / 16 }
+                    val exit = slideOutHorizontally(tween(160, easing = MotionEase)) { -direction * it / 24 }
+                    (enter + fadeIn(tween(175, delayMillis = 65))) togetherWith (exit + fadeOut(tween(90)))
+                }
+                else -> (fadeIn(tween(155, delayMillis = 65)) + slideInVertically(tween(220, easing = MotionEase)) { it / 48 }) togetherWith
+                    fadeOut(tween(85))
+            }.using(null)
+        },
+        label = "Page navigation",
+    ) { route -> content(route) }
+}
 
 @Composable
 fun App(
@@ -139,8 +181,12 @@ fun App(
     val searchState = rememberSaveableStateHolder()
     val destination = pages.last()
     val currentPage = destination.page
+    var returning by remember { mutableStateOf(false) }
     fun open(destination: Destination) {
-        if (destination != pages.last()) pages.add(destination)
+        if (destination != pages.last()) {
+            returning = false
+            pages.add(destination)
+        }
     }
     val openPage: (AppPage) -> Unit = { page ->
         open(Destination(page))
@@ -214,192 +260,232 @@ fun App(
     YuriLyricTheme(theme, activeTheme) { usesMiSans ->
         val colors = MaterialTheme.colorScheme
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sidebarWidth = (maxWidth * 0.18f).coerceIn(150.dp, 240.dp)
-            Column(Modifier.fillMaxSize().background(colors.background)
-                .drawBehind {
-                    val edge = sidebarWidth.roundToPx().toFloat()
-                    drawRect(colors.surfaceContainerLow, size = Size(edge, size.height))
-                    drawLine(colors.outlineVariant.copy(alpha = .55f), Offset(edge, 0f), Offset(edge, size.height))
-                }
-                .then(if (nowPlayingOpen) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier)) {
-                TitleBar(
-                    currentPage = currentPage,
-                    canGoBack = pages.size > 1,
-                    isMaximized = isMaximized,
-                    onBack = { pages.removeAt(pages.lastIndex) },
-                    onOpenPage = openPage,
-                    onMinimize = onMinimize,
-                    onToggleMaximize = onToggleMaximize,
-                    onClose = onClose,
-                    windowDragArea = windowDragArea,
-                    accountEntry = {
-                        if (neteaseAccount != null) {
-                            NeteaseAccountEntry(
-                                profile = profile,
-                                onSignIn = { loginOpen = true },
-                                onSignOut = neteaseAccount::signOut,
-                            )
-                        }
-                    },
-                )
-
-                Row(Modifier.weight(1f)) {
-                    NavigationSidebar(
+            val narrow = maxWidth < 820.dp
+            var collapsed by remember(narrow) { mutableStateOf(narrow) }
+            val animated = nowPlayingPreferences.animated
+            val expandedWidth = (maxWidth * .18f).coerceIn(164.dp, 216.dp)
+            val sidebarWidth by animateDpAsState(
+                if (collapsed) 64.dp else expandedWidth,
+                tween(if (animated) 260 else 0, easing = MotionEase),
+                label = "Navigation width",
+            )
+            SharedTransitionLayout(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().background(colors.background)
+                    .drawBehind {
+                        val edge = sidebarWidth.roundToPx().toFloat()
+                        drawRect(colors.surfaceContainerLow, size = Size(edge, size.height))
+                        drawLine(colors.outlineVariant.copy(alpha = .55f), Offset(edge, 0f), Offset(edge, size.height))
+                    }
+                    .then(if (nowPlayingOpen) Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {} else Modifier)) {
+                    TitleBar(
                         currentPage = currentPage,
+                        canGoBack = pages.size > 1,
+                        isMaximized = isMaximized,
+                        onBack = {
+                            if (pages.size > 1) {
+                                returning = true
+                                pages.removeAt(pages.lastIndex)
+                            }
+                        },
                         onOpenPage = openPage,
-                        playlists = if (profile == null) emptyList() else playlists.items,
-                        selectedPlaylistId = if (profile == null) null else destination.playlistId,
-                        onOpenPlaylist = openPlaylist,
-                        modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
-                    )
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        val discovery = destination.discovery
-                        if (discovery != null && neteaseAccount != null) {
-                            key(discovery, signedIn) {
-                                val content = when {
-                                    !signedIn -> DiscoveryTracks(status = "登录后查看${discovery.title}")
-                                    discovery == DiscoveryPlaylist.Daily -> dailyTracks
-                                    else -> roamingTracks
-                                }
-                                DiscoveryPlaylistScreen(
-                                    discovery, content, neteaseAccount, playback,
-                                    onRefresh = if (signedIn) ({ refreshDiscovery(discovery) }) else null,
-                                    onSignIn = if (signedIn) null else ({ loginOpen = true }),
+                        onMinimize = onMinimize,
+                        onToggleMaximize = onToggleMaximize,
+                        onClose = onClose,
+                        windowDragArea = windowDragArea,
+                        accountEntry = {
+                            if (neteaseAccount != null) {
+                                NeteaseAccountEntry(
+                                    profile = profile,
+                                    onSignIn = { loginOpen = true },
+                                    onSignOut = neteaseAccount::signOut,
                                 )
                             }
-                        } else if (currentPage == AppPage.Dashboard) {
-                            val history = listeningHistory?.collectAsState()?.value
-                            val currentTrack by remember(playback) {
-                                playback.state.map { it.currentTrack }.distinctUntilChanged()
-                            }.collectAsState(initial = playback.state.value.currentTrack)
-                            DashboardScreen(
-                                state = dashboard.copy(
-                                    currentTrack = if (playbackController == null) dashboard.currentTrack else currentTrack,
-                                    recentTracks = history?.entries?.take(6)?.map { it.track } ?: dashboard.recentTracks,
-                                ),
-                                onOpenHistory = { openPage(AppPage.RecentlyPlayed) },
-                                onOpenNowPlaying = openNowPlaying,
-                                songs = neteaseAccount,
-                                onPlayTrack = playRecentTrack,
-                                durationStatistics = history?.durationStatistics,
-                                genreDurations = history?.genreDurations.orEmpty(),
-                                discovery = {
-                                    if (neteaseAccount != null && playbackController != null) {
-                                        DashboardDiscovery(neteaseAccount, signedIn, dailyTracks, roamingTracks) { playlist ->
-                                            if (signedIn) {
-                                                if (playlist == DiscoveryPlaylist.Daily && !dailyTracks.loading) refreshDiscovery(playlist)
-                                                open(Destination(AppPage.Dashboard, discovery = playlist))
-                                            } else {
-                                                loginOpen = true
+                        },
+                    )
+
+                    Row(Modifier.weight(1f)) {
+                        NavigationSidebar(
+                            collapsed = collapsed || sidebarWidth < 160.dp,
+                            onToggle = { collapsed = !collapsed },
+                            currentPage = currentPage,
+                            onOpenPage = openPage,
+                            playlists = if (profile == null) emptyList() else playlists.items,
+                            selectedPlaylistId = if (profile == null) null else destination.playlistId,
+                            onOpenPlaylist = openPlaylist,
+                            modifier = Modifier.width(sidebarWidth).fillMaxHeight(),
+                        )
+                        PageTransition(destination, returning, animated, Modifier.weight(1f).fillMaxHeight()) { route ->
+                            val discovery = route.discovery
+                            if (discovery != null && neteaseAccount != null) {
+                                key(discovery, signedIn) {
+                                    val content = when {
+                                        !signedIn -> DiscoveryTracks(status = "登录后查看${discovery.title}")
+                                        discovery == DiscoveryPlaylist.Daily -> dailyTracks
+                                        else -> roamingTracks
+                                    }
+                                    DiscoveryPlaylistScreen(
+                                        discovery, content, neteaseAccount, playback,
+                                        onRefresh = if (signedIn) ({ refreshDiscovery(discovery) }) else null,
+                                        onSignIn = if (signedIn) null else ({ loginOpen = true }),
+                                    )
+                                }
+                            } else if (route.page == AppPage.Dashboard) {
+                                val history = listeningHistory?.collectAsState()?.value
+                                val now by remember(playback) {
+                                    playback.state.map { it.dashboardPlayback() }.distinctUntilChanged()
+                                }.collectAsState(initial = playback.state.value.dashboardPlayback())
+                                DashboardScreen(
+                                    playbackLabel = now.label,
+                                    state = dashboard.copy(
+                                        currentTrack = if (playbackController == null) dashboard.currentTrack else now.track,
+                                        recentTracks = history?.entries?.take(6)?.map { it.track } ?: dashboard.recentTracks,
+                                    ),
+                                    onOpenHistory = { openPage(AppPage.RecentlyPlayed) },
+                                    onOpenNowPlaying = openNowPlaying,
+                                    songs = neteaseAccount,
+                                    onPlayTrack = playRecentTrack,
+                                    durationStatistics = history?.durationStatistics,
+                                    genreDurations = history?.genreDurations.orEmpty(),
+                                    discovery = if (neteaseAccount != null && playbackController != null) {
+                                        {
+                                            DashboardDiscovery(neteaseAccount, signedIn, dailyTracks, roamingTracks) { playlist ->
+                                                if (signedIn) {
+                                                    if (playlist == DiscoveryPlaylist.Daily && !dailyTracks.loading) refreshDiscovery(playlist)
+                                                    open(Destination(AppPage.Dashboard, discovery = playlist))
+                                                } else {
+                                                    loginOpen = true
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                            )
-                        } else if (currentPage == AppPage.Search) {
-                            val search = neteaseAccount as? NeteaseSearch
-                            val playTrack: (NeteasePlaylistTrack) -> Unit = { track ->
-                                if (profile == null) loginOpen = true
-                                else playback.perform(PlaybackAction.PlayNeteaseTrack(track))
-                            }
-                            when (val hit = destination.searchDetail) {
-                                is NeteaseSearchHit.Playlist -> if (neteaseAccount != null) {
-                                    key(hit.id, profile) {
-                                        NeteasePlaylistDetailsScreen(
-                                            NeteasePlaylist(hit.id, hit.name, hit.coverUrl, hit.trackCount ?: 0),
-                                            neteaseAccount,
-                                            playback,
-                                            onSignIn = if (profile == null) ({ loginOpen = true }) else null,
-                                        )
-                                    }
-                                }
-                                is NeteaseSearchHit.Artist -> if (search != null) {
-                                    key(hit.id) { NeteaseArtistDetailsScreen(hit, search, neteaseAccount, playTrack) }
-                                }
-                                null -> searchState.SaveableStateProvider(AppPage.Search.name) {
-                                    NeteaseSearchScreen(search, neteaseAccount, playTrack) {
-                                        open(Destination(AppPage.Search, searchDetail = it))
-                                    }
-                                }
-                            }
-                        } else if (currentPage == AppPage.LocalPlaylists && localMusicLibrary != null) {
-                            LocalMusicScreen(localMusicLibrary, chooseLocalMusicDirectory, playback::perform)
-                        } else if (currentPage == AppPage.RecentlyPlayed) {
-                            val history = listeningHistory?.collectAsState()?.value ?: ListeningHistoryState()
-                            ListeningHistoryScreen(history, neteaseAccount, playRecentTrack)
-                        } else if (currentPage == AppPage.Theme) {
-                            ThemeScreen(library, ::updateLibrary, importTheme, exportTheme, themeStorageWarning)
-                        } else if (currentPage == AppPage.Settings) {
-                            AppSettingsScreen(
-                                updateSettings = updateSettings,
-                                theme = theme,
-                                usesMiSans = usesMiSans,
-                                onTheme = {
-                                    theme = it
-                                    onThemeChange(it)
-                                },
-                                playback = playback,
-                                nowPlaying = nowPlayingPreferences,
-                                onNowPlaying = updateNowPlaying,
-                                account = neteaseAccount,
-                                profile = profile,
-                                playlists = playlists,
-                                onSignIn = { loginOpen = true },
-                                onOpenAudioOutput = onOpenAudioOutput,
-                            )
-                        } else if (currentPage == AppPage.Playlists) {
-                            val selected = playlists.items.firstOrNull { it.id == destination.playlistId }
-                            if (profile != null && selected != null) {
-                                key(selected.id) { NeteasePlaylistDetailsScreen(selected, neteaseAccount, playback) }
-                            } else {
-                                NeteasePlaylistsScreen(
-                                    signedIn = profile != null,
-                                    state = playlists,
-                                    account = neteaseAccount,
-                                    onSignIn = if (neteaseAccount == null) null else { { loginOpen = true } },
-                                    onRefresh = { accountScope.launch { neteaseAccount?.refreshPlaylists() } },
-                                    onOpenPlaylist = openPlaylist,
+                                    } else null,
                                 )
+                            } else if (route.page == AppPage.Search) {
+                                val search = neteaseAccount as? NeteaseSearch
+                                val playTrack: (NeteasePlaylistTrack) -> Unit = { track ->
+                                    if (profile == null) loginOpen = true
+                                    else playback.perform(PlaybackAction.PlayNeteaseTrack(track))
+                                }
+                                when (val hit = route.searchDetail) {
+                                    is NeteaseSearchHit.Playlist -> if (neteaseAccount != null) {
+                                        key(hit.id, profile) {
+                                            NeteasePlaylistDetailsScreen(
+                                                NeteasePlaylist(hit.id, hit.name, hit.coverUrl, hit.trackCount ?: 0),
+                                                neteaseAccount,
+                                                playback,
+                                                onSignIn = if (profile == null) ({ loginOpen = true }) else null,
+                                            )
+                                        }
+                                    }
+                                    is NeteaseSearchHit.Artist -> if (search != null) {
+                                        key(hit.id) { NeteaseArtistDetailsScreen(hit, search, neteaseAccount, playTrack) }
+                                    }
+                                    null -> searchState.SaveableStateProvider(AppPage.Search.name) {
+                                        NeteaseSearchScreen(search, neteaseAccount, playTrack) {
+                                            open(Destination(AppPage.Search, searchDetail = it))
+                                        }
+                                    }
+                                }
+                            } else if (route.page == AppPage.LocalPlaylists && localMusicLibrary != null) {
+                                LocalMusicScreen(localMusicLibrary, chooseLocalMusicDirectory, playback::perform)
+                            } else if (route.page == AppPage.RecentlyPlayed) {
+                                val history = listeningHistory?.collectAsState()?.value ?: ListeningHistoryState()
+                                ListeningHistoryScreen(history, neteaseAccount, playRecentTrack)
+                            } else if (route.page == AppPage.Theme) {
+                                ThemeScreen(library, ::updateLibrary, importTheme, exportTheme, themeStorageWarning)
+                            } else if (route.page == AppPage.Settings) {
+                                AppSettingsScreen(
+                                    updateSettings = updateSettings,
+                                    theme = theme,
+                                    usesMiSans = usesMiSans,
+                                    onTheme = {
+                                        theme = it
+                                        onThemeChange(it)
+                                    },
+                                    playback = playback,
+                                    nowPlaying = nowPlayingPreferences,
+                                    onNowPlaying = updateNowPlaying,
+                                    account = neteaseAccount,
+                                    profile = profile,
+                                    playlists = playlists,
+                                    onSignIn = { loginOpen = true },
+                                    onOpenAudioOutput = onOpenAudioOutput,
+                                )
+                            } else if (route.page == AppPage.Playlists) {
+                                val selected = playlists.items.firstOrNull { it.id == route.playlistId }
+                                if (profile != null && selected != null) {
+                                    key(selected.id) { NeteasePlaylistDetailsScreen(selected, neteaseAccount, playback) }
+                                } else {
+                                    NeteasePlaylistsScreen(
+                                        signedIn = profile != null,
+                                        state = playlists,
+                                        account = neteaseAccount,
+                                        onSignIn = if (neteaseAccount == null) null else { { loginOpen = true } },
+                                        onRefresh = { accountScope.launch { neteaseAccount?.refreshPlaylists() } },
+                                        onOpenPlaylist = openPlaylist,
+                                    )
+                                }
                             }
                         }
                     }
+                    if (currentPage != AppPage.Settings) {
+                        val playbackState by playback.state.collectAsState()
+                        PlaybackBar(
+                            state = playbackState,
+                            coverModifier = if (animated && playbackState.currentTrack != null) {
+                                Modifier.sharedElementWithCallerManagedVisibility(
+                                    rememberSharedContentState(CoverKey), visible = !nowPlayingOpen,
+                                    boundsTransform = CoverBounds,
+                                )
+                            } else Modifier,
+                            onAction = playback::perform,
+                            songs = neteaseAccount,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            onOpenNowPlaying = openNowPlaying,
+                            desktopLyricsVisible = desktopLyricsVisible,
+                            onToggleDesktopLyrics = onToggleDesktopLyrics,
+                        )
+                    }
                 }
-                if (currentPage != AppPage.Settings) {
-                    val playbackState by playback.state.collectAsState()
-                    PlaybackBar(
-                        state = playbackState,
-                        onAction = playback::perform,
+                // Keep the small and large transport controls from showing through each other.
+                val backdrop by animateFloatAsState(
+                    if (nowPlayingOpen) 1f else 0f,
+                    when {
+                        !animated -> tween(0)
+                        nowPlayingOpen -> tween(115)
+                        else -> tween(180, delayMillis = 140)
+                    },
+                    label = "Player backdrop",
+                )
+                Box(Modifier.fillMaxSize().drawBehind {
+                    if (backdrop > 0f) drawRect(colors.background, alpha = backdrop)
+                })
+                AnimatedVisibility(
+                    visible = nowPlayingOpen,
+                    enter = if (animated) fadeIn(tween(260, delayMillis = 105, easing = MotionEase)) else EnterTransition.None,
+                    exit = if (animated) fadeOut(tween(150)) else ExitTransition.None,
+                ) {
+                    NowPlayingScreen(
+                        coverModifier = if (animated) {
+                            Modifier.sharedElement(rememberSharedContentState(CoverKey), this, boundsTransform = CoverBounds)
+                        } else Modifier,
+                        playback = playback,
+                        theme = activeTheme,
                         songs = neteaseAccount,
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        onOpenNowPlaying = openNowPlaying,
-                        desktopLyricsVisible = desktopLyricsVisible,
-                        onToggleDesktopLyrics = onToggleDesktopLyrics,
+                        settings = nowPlayingPreferences,
+                        updateSettings = updateNowPlaying,
+                        fullscreen = nowPlayingFullscreen,
+                        toggleFullscreen = onToggleNowPlayingFullscreen,
+                        close = {
+                            if (nowPlayingFullscreen) onToggleNowPlayingFullscreen?.invoke()
+                            nowPlayingOpen = false
+                        },
+                        minimizeWindow = onMinimize,
+                        toggleMaximizeWindow = onToggleMaximize,
+                        closeWindow = onClose,
+                        windowDragArea = windowDragArea,
                     )
                 }
-            }
-            AnimatedVisibility(
-                visible = nowPlayingOpen,
-                enter = if (nowPlayingPreferences.animated) NowPlayingEntrance else EnterTransition.None,
-                exit = if (nowPlayingPreferences.animated) fadeOut(tween(190)) else ExitTransition.None,
-            ) {
-                NowPlayingScreen(
-                    playback = playback,
-                    theme = activeTheme,
-                    songs = neteaseAccount,
-                    settings = nowPlayingPreferences,
-                    updateSettings = updateNowPlaying,
-                    fullscreen = nowPlayingFullscreen,
-                    toggleFullscreen = onToggleNowPlayingFullscreen,
-                    close = {
-                        if (nowPlayingFullscreen) onToggleNowPlayingFullscreen?.invoke()
-                        nowPlayingOpen = false
-                    },
-                    minimizeWindow = onMinimize,
-                    toggleMaximizeWindow = onToggleMaximize,
-                    closeWindow = onClose,
-                    windowDragArea = windowDragArea,
-                )
             }
         }
         if (loginOpen && neteaseAccount != null) {

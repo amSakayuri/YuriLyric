@@ -36,12 +36,15 @@ import yurilyric.shared.generated.resources.lucide_sliders_horizontal
 internal fun PlaybackEffectsButton(effects: AudioEffects, onAction: (PlaybackAction) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        PlaybackIconButton(
-            icon = Res.drawable.lucide_sliders_horizontal,
-            label = "音效：${effects.preset.label}",
-            onClick = { expanded = true },
-            active = effects.preset != AudioEffectPreset.Original,
-        )
+        val label = "音效：${effects.preset.label}"
+        PlaybackTooltip(label, enabled = !expanded) {
+            PlaybackIconButton(
+                icon = Res.drawable.lucide_sliders_horizontal,
+                label = label,
+                onClick = { expanded = true },
+                active = effects.preset != AudioEffectPreset.Original,
+            )
+        }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
