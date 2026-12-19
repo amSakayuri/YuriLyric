@@ -146,7 +146,7 @@ internal fun NavigationSidebar(
                 Box(item, contentAlignment = Alignment.Center) {
                     PlaybackTooltip(destination.label) {
                         Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
-                            .background(if (active) colors.primary.copy(alpha = .10f) else Color.Transparent)
+                            .background(if (active) colors.primaryContainer else Color.Transparent)
                             .selectable(active, role = Role.Tab) { onOpenPage(destination.page) },
                             contentAlignment = Alignment.Center) {
                             Icon(painterResource(destination.icon), destination.label, Modifier.size(20.dp),
@@ -245,9 +245,9 @@ private fun SidebarItem(
         animationSpec = tween(160),
         label = "Sidebar selection",
     )
-    val containerColor = lerp(restingColor, colors.primary, selection * .10f)
-    val iconColor = lerp(colors.onSurfaceVariant, colors.primary, selection)
-    val textColor = lerp(colors.onSurface, colors.primary, selection)
+    val containerColor = lerp(restingColor, colors.primaryContainer, selection)
+    val iconColor = lerp(colors.onSurfaceVariant, colors.onPrimaryContainer, selection)
+    val textColor = lerp(colors.onSurface, colors.onPrimaryContainer, selection)
 
     NavigationDrawerItem(
         selected = selected,

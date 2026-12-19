@@ -44,6 +44,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import cn.amsakayuri.music.account.NeteaseAccount
@@ -162,7 +164,7 @@ fun App(
     initialNowPlayingPreferences: NowPlayingPreferences = NowPlayingPreferences(),
     onNowPlayingPreferences: (NowPlayingPreferences) -> Unit = {},
     listeningHistory: StateFlow<ListeningHistoryState>? = null,
-    initialTheme: AppThemeMode = AppThemeMode.System,
+    theme: AppThemeMode = AppThemeMode.Light,
     onThemeChange: (AppThemeMode) -> Unit = {},
     onOpenAudioOutput: (() -> Boolean)? = null,
     initialThemeLibrary: PlayerThemeLibrary? = null,
@@ -228,7 +230,6 @@ fun App(
     } else null
     var nowPlayingOpen by remember { mutableStateOf(false) }
     var displayOptions by remember { mutableStateOf(initialNowPlayingPreferences) }
-    var theme by remember { mutableStateOf(initialTheme) }
     var library by remember {
         val default = PlayerTheme().withDisplayColors(initialNowPlayingPreferences.solidRgb, initialNowPlayingPreferences.lyricRgb)
         mutableStateOf(initialThemeLibrary ?: PlayerThemeLibrary(listOf(default)))
@@ -269,8 +270,11 @@ fun App(
                 tween(if (animated) 260 else 0, easing = MotionEase),
                 label = "Navigation width",
             )
+            val canvas = remember(colors) {
+                Brush.linearGradient(listOf(colors.background, lerp(colors.background, colors.surface, .58f)))
+            }
             SharedTransitionLayout(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().background(colors.background)
+                Column(Modifier.fillMaxSize().background(canvas)
                     .drawBehind {
                         val edge = sidebarWidth.roundToPx().toFloat()
                         drawRect(colors.surfaceContainerLow, size = Size(edge, size.height))
@@ -397,10 +401,7 @@ fun App(
                                     updateSettings = updateSettings,
                                     theme = theme,
                                     usesMiSans = usesMiSans,
-                                    onTheme = {
-                                        theme = it
-                                        onThemeChange(it)
-                                    },
+                                    onTheme = onThemeChange,
                                     playback = playback,
                                     nowPlaying = nowPlayingPreferences,
                                     onNowPlaying = updateNowPlaying,

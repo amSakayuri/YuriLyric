@@ -23,6 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
@@ -70,14 +72,16 @@ private fun DiscoveryCard(
 ) {
     val artwork = rememberPlaylistCover(account, tracks.coverUrl)
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val hovered by interaction.collectIsHoveredAsState()
+    val accent = if (playlist == DiscoveryPlaylist.Daily) colors.secondaryFixed else colors.primaryFixed
+    val tint = lerp(colors.surface, accent, if (hovered) .32f else .14f)
     Row(
         modifier.clip(shape)
-            .background(if (hovered) colors.surfaceVariant else colors.surface)
-            .then(if (focused) Modifier.border(2.dp, colors.primary, shape) else Modifier)
+            .background(Brush.linearGradient(listOf(colors.surface, tint)))
+            .border(if (focused) 2.dp else 1.dp, if (focused) colors.primary else colors.outlineVariant.copy(alpha = .5f), shape)
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(
                 interactionSource = interaction,

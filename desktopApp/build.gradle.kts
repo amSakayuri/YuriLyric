@@ -19,7 +19,7 @@ dependencies {
 }
 
 val appName = "YuriLyric"
-val appVersion = "1.3.1"
+val appVersion = "1.3.2"
 
 tasks.processResources {
     val versionProperties = mapOf("appVersion" to appVersion)
@@ -40,6 +40,7 @@ compose.desktop {
             packageVersion = appVersion
 
             windows {
+                iconFile.set(project.file("src/main/icons/YuriLyric.ico"))
                 // Keep the MSI upgrade code from the previous package name.
                 upgradeUuid = "89ED3B7B-C013-3DEB-B50C-253A5DB5CA11"
             }

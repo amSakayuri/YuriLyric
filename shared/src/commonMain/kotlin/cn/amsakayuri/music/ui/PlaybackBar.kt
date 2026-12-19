@@ -108,7 +108,7 @@ internal fun PlaybackBar(
     Surface(
         modifier = modifier.widthIn(max = 1160.dp).fillMaxWidth().dropShadow(
             shape = shape,
-            shadow = Shadow(radius = 18.dp, offset = DpOffset(0.dp, 5.dp), alpha = 0.09f),
+            shadow = Shadow(radius = 24.dp, color = colors.outline, offset = DpOffset(0.dp, 4.dp), alpha = .17f),
         ),
         shape = shape,
         color = colors.surface,
@@ -275,7 +275,7 @@ internal fun TransportControls(
                         inactive = when {
                             !canSeek -> colors.outlineVariant
                             inactiveTrack != Color.Unspecified -> inactiveTrack
-                            else -> colors.primaryContainer
+                            else -> colors.surfaceContainer
                         },
                     )
                 },
@@ -293,7 +293,11 @@ private fun CometProgressTrack(
     active: Color,
     inactive: Color,
 ) {
-    val trailTint = lerp(active, LocalCometTint.current, .76f)
+    val colors = MaterialTheme.colorScheme
+    val start = colors.primaryFixedDim
+    val end = colors.secondaryFixed
+    val highlight = LocalCometTint.current
+    val trailTint = lerp(end, highlight, .76f)
     Canvas(Modifier.fillMaxWidth().height(12.dp)) {
         if (size.width <= 0f) return@Canvas
         val engagement = if (enabled) emphasis.value else 0f
@@ -309,7 +313,8 @@ private fun CometProgressTrack(
 
             val position = size.width * progress.coerceIn(0f, 1f)
             clipRect(right = position) {
-                drawRoundRect(active.copy(alpha = .5f), trackTop, trackSize, corners)
+                drawRoundRect(Brush.horizontalGradient(listOf(start, end), endX = position.coerceAtLeast(1f)),
+                    trackTop, trackSize, corners)
             }
 
             val headRadius = (3f + 1.5f * engagement).dp.toPx()
@@ -347,7 +352,8 @@ private fun CometProgressTrack(
                     ))
                 }
             }
-            drawOval(active, Offset(headLeft, center.y - headRadius), Size(headRight - headLeft, headRadius * 2f))
+            drawCircle(active.copy(alpha = .28f), headRadius + 2.dp.toPx(), Offset(headCenter, center.y))
+            drawCircle(highlight, headRadius + 1.dp.toPx(), Offset(headCenter, center.y))
         }
     }
 }
@@ -495,7 +501,11 @@ private fun PlaybackIconButton(
             }
         }
     }
-    val background = if (enabled) colors.primaryContainer else colors.outlineVariant.copy(alpha = .45f)
+    val background = when {
+        !enabled -> colors.outlineVariant.copy(alpha = .45f)
+        prominent -> colors.primaryFixedDim
+        else -> colors.primaryContainer
+    }
     val indicatorModifier = if (prominent) {
         val pressed by interactions.collectIsPressedAsState()
         val fill by animateColorAsState(
@@ -536,6 +546,7 @@ private fun PlaybackIconButton(
                 containerColor = Color.Transparent,
                 contentColor = when {
                     tint != Color.Unspecified -> tint
+                    prominent -> colors.onPrimaryFixed
                     active -> colors.onPrimaryContainer
                     else -> colors.onSurfaceVariant
                 },

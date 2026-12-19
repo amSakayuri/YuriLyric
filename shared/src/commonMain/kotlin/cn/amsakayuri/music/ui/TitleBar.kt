@@ -2,6 +2,7 @@ package cn.amsakayuri.music.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import cn.amsakayuri.music.AppPage
 import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.imageResource
 import org.jetbrains.compose.resources.painterResource
 import yurilyric.shared.generated.resources.Res
 import yurilyric.shared.generated.resources.lucide_arrow_left
@@ -52,6 +55,8 @@ import yurilyric.shared.generated.resources.lucide_settings
 import yurilyric.shared.generated.resources.lucide_shirt
 import yurilyric.shared.generated.resources.lucide_square
 import yurilyric.shared.generated.resources.lucide_x
+import yurilyric.shared.generated.resources.yurilyric_logo_dark
+import yurilyric.shared.generated.resources.yurilyric_logo_light
 
 private val TitleBarButtonWidth = 34.dp
 private val WindowButtonWidth = 38.dp
@@ -82,15 +87,15 @@ internal fun TitleBar(
             if (canGoBack) {
                 TitleBarButton(Res.drawable.lucide_arrow_left, "返回上一页", onBack)
             }
+            MusicMark(Modifier.padding(start = if (canGoBack) 0.dp else 8.dp).size(36.dp))
             Text(
                 "YuriLyric",
-                modifier = Modifier.padding(start = if (canGoBack) 3.dp else 12.dp),
+                modifier = Modifier.padding(start = 6.dp),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
 
             windowDragArea(Modifier.weight(1f).fillMaxHeight())
-
             accountEntry()
             TitleBarButton(
                 icon = Res.drawable.lucide_shirt,
@@ -195,4 +200,15 @@ private fun TitleBarButton(
             tint = foreground,
         )
     }
+}
+
+@Composable
+private fun MusicMark(modifier: Modifier) {
+    val logo = if (LocalDarkTheme.current) Res.drawable.yurilyric_logo_dark else Res.drawable.yurilyric_logo_light
+    Image(
+        bitmap = imageResource(logo),
+        contentDescription = null,
+        modifier = modifier,
+        filterQuality = FilterQuality.Medium,
+    )
 }

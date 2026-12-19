@@ -29,6 +29,7 @@ import cn.amsakayuri.music.ui.DesktopThemeStore
 import cn.amsakayuri.music.ui.DesktopLyricsOptions
 import cn.amsakayuri.music.ui.PlayerTheme
 import cn.amsakayuri.music.ui.VersionUpdateSettings
+import cn.amsakayuri.music.ui.isDark
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -39,8 +40,9 @@ import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
 import java.awt.Toolkit
-import java.net.URI
 import java.io.File
+import java.net.URI
+import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 
 fun main() = application {
@@ -50,7 +52,7 @@ fun main() = application {
     val neteaseAccount = remember { DesktopNeteaseAccount(appScope) }
     val listeningHistory = remember { DesktopListeningHistory(resolveGenre = neteaseAccount::loadTrackGenre) }
     val settings = remember { DesktopAppPreferences() }
-    val initialTheme = remember { settings.loadTheme() }
+    var themeMode by remember { mutableStateOf(settings.loadTheme()) }
     val resumeStore = remember { DesktopPlaybackResumeStore() }
     val initialResume = remember(resumeStore) { resumeStore.load() }
     val playback = remember {
@@ -102,6 +104,15 @@ fun main() = application {
         undecorated = true,
         transparent = true,
     ) {
+        val dark = themeMode.isDark()
+        LaunchedEffect(window, dark) {
+            // Let Windows pick a native size without Compose first rasterizing a painter at 192 px.
+            val variant = if (dark) "dark" else "light"
+            window.iconImages = listOf(16, 20, 24, 32, 40, 48, 64).map { size ->
+                val path = "icons/${variant}_$size.png"
+                ImageIO.read(checkNotNull(ClassLoader.getSystemResource(path)) { path })
+            }
+        }
         val toggleNowPlayingFullscreen = rememberNowPlayingFullscreenToggle(windowState, window)
         WindowCornerMask(rounded = windowState.placement == WindowPlacement.Floating) {
             App(
@@ -130,8 +141,11 @@ fun main() = application {
                     } else null
                 },
                 listeningHistory = listeningHistory.state,
-                initialTheme = initialTheme,
-                onThemeChange = settings::saveTheme,
+                theme = themeMode,
+                onThemeChange = {
+                    themeMode = it
+                    settings.saveTheme(it)
+                },
                 initialThemeLibrary = themeLibrary.getOrNull(),
                 saveThemeLibrary = { library ->
                     val saved = themeLibrary.isSuccess && runCatching { themeStore.save(library) }.isSuccess

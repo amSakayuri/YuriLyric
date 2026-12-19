@@ -1,7 +1,7 @@
 package cn.amsakayuri.music.ui.nowplaying
 
-import cn.amsakayuri.music.ui.CloudWhiteRgb
-import cn.amsakayuri.music.ui.GraphiteRgb
+import cn.amsakayuri.music.ui.MoonWhiteRgb
+import cn.amsakayuri.music.ui.MidnightRgb
 
 enum class PlayingBackdrop(val label: String) {
     Artwork("封面模糊"), Gradient("动态渐变"), Fluid("流体渐变"), Solid("纯色"), Audio("音频律动"),
@@ -21,7 +21,7 @@ enum class LyricAlignment(val label: String) {
 
 data class NowPlayingPreferences(
     val backdrop: PlayingBackdrop = PlayingBackdrop.Gradient,
-    val solidRgb: Int = GraphiteRgb,
+    val solidRgb: Int = MidnightRgb,
     val blur: Int = 56,
     val darkness: Int = 48,
     val animationSpeed: Int = 100,
@@ -30,7 +30,7 @@ data class NowPlayingPreferences(
     val typeface: LyricTypeface = LyricTypeface.Sans,
     val fontSize: Int = 34,
     val spacing: Int = 22,
-    val lyricRgb: Int = CloudWhiteRgb,
+    val lyricRgb: Int = MoonWhiteRgb,
     val alignment: LyricAlignment = LyricAlignment.Leading,
     val offsetMs: Int = 0,
     val translation: Boolean = true,

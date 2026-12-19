@@ -72,9 +72,9 @@ enum class ThemeColorRole(
 }
 
 enum class ImmersiveColorRole(val jsonKey: String, val label: String, val defaultRgb: Int) {
-    Backdrop("backdrop", "无封面时的背景主色", 0x18AFA8),
-    Solid("solid", "纯色背景", GraphiteRgb),
-    Lyrics("lyrics", "歌词文字", CloudWhiteRgb),
+    Backdrop("backdrop", "无封面时的背景主色", 0x6B7399),
+    Solid("solid", "纯色背景", MidnightRgb),
+    Lyrics("lyrics", "歌词文字", MoonWhiteRgb),
 }
 
 data class PlayerTheme(

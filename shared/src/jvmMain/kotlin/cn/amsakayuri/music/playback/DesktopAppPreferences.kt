@@ -11,7 +11,10 @@ import java.util.prefs.Preferences
 class DesktopAppPreferences internal constructor(private val store: Preferences) {
     constructor() : this(Preferences.userRoot().node("cn/amsakayuri/music/app"))
 
-    fun loadTheme(): AppThemeMode = choice("theme", AppThemeMode.System)
+    fun loadTheme(): AppThemeMode {
+        val saved = store.get("theme", null) ?: return AppThemeMode.Light
+        return AppThemeMode.entries.firstOrNull { it.name == saved } ?: AppThemeMode.System
+    }
 
     fun saveTheme(mode: AppThemeMode) {
         store.put("theme", mode.name)

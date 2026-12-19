@@ -34,7 +34,10 @@ class DesktopThemeStore internal constructor(val directory: Path, private val pr
             require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber)
             requireNotNull(it.asString.toIntOrNull())
         }
-        return PlayerThemeLibrary(themes, activeIndex)
+        val library = PlayerThemeLibrary(themes, activeIndex)
+        val original = themes.first()
+        val updated = original.upgradeMintDefault()
+        return if (updated === original) library else library.update(0, updated)
     }
 
     fun save(library: PlayerThemeLibrary) {
