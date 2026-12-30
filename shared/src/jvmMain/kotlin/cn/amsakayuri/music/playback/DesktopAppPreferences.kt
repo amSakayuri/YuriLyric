@@ -6,6 +6,7 @@ import cn.amsakayuri.music.ui.EqualizerFrequencies
 import cn.amsakayuri.music.ui.EqualizerGainRange
 import cn.amsakayuri.music.ui.FlatEqualizer
 import cn.amsakayuri.music.ui.PlaybackPreferences
+import java.awt.Point
 import java.util.prefs.Preferences
 
 class DesktopAppPreferences internal constructor(private val store: Preferences) {
@@ -18,6 +19,17 @@ class DesktopAppPreferences internal constructor(private val store: Preferences)
 
     fun saveTheme(mode: AppThemeMode) {
         store.put("theme", mode.name)
+    }
+
+    fun loadLyricsPosition(): Point? {
+        val coordinates = store.get("lyricsPosition", null)?.split(',', limit = 2) ?: return null
+        val x = coordinates.first().toIntOrNull() ?: return null
+        val y = coordinates.getOrNull(1)?.toIntOrNull() ?: return null
+        return Point(x, y)
+    }
+
+    fun saveLyricsPosition(x: Int, y: Int) {
+        store.put("lyricsPosition", "$x,$y")
     }
 
     fun loadPlayback(): PlaybackPreferences {

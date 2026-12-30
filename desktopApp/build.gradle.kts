@@ -19,7 +19,7 @@ dependencies {
 }
 
 val appName = "YuriLyric"
-val appVersion = "1.3.2"
+val appVersion = "1.3.3"
 
 tasks.processResources {
     val versionProperties = mapOf("appVersion" to appVersion)

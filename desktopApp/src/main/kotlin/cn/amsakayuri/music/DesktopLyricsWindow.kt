@@ -32,7 +32,9 @@ import com.sun.jna.platform.win32.WinUser.SWP_NOZORDER
 import com.sun.jna.platform.win32.WinUser.WS_EX_LAYERED
 import com.sun.jna.platform.win32.WinUser.WS_EX_TRANSPARENT
 import java.awt.GraphicsConfiguration
+import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
+import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
 import kotlinx.coroutines.delay
@@ -49,15 +51,32 @@ private fun desktopWorkArea(display: GraphicsConfiguration): Rectangle {
     )
 }
 
-internal fun desktopLyricsWindowState(display: GraphicsConfiguration, options: DesktopLyricsOptions): WindowState {
-    val work = desktopWorkArea(display)
+internal fun desktopLyricsWindowState(
+    display: GraphicsConfiguration,
+    options: DesktopLyricsOptions,
+    saved: Point?,
+): WindowState {
+    val screen = saved?.let { point ->
+        GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+            .map { it.defaultConfiguration }
+            .firstOrNull { it.bounds.contains(point) }
+    }
+    val work = desktopWorkArea(screen ?: display)
     val width = minOf(720, (work.width - 48).coerceAtLeast(1))
     val height = minOf(options.windowHeight, work.height)
-    return WindowState(
-        position = WindowPosition(
+    val position = if (screen != null) {
+        WindowPosition(
+            saved.x.coerceIn(work.x, work.x + work.width - width).dp,
+            saved.y.coerceIn(work.y, work.y + work.height - height).dp,
+        )
+    } else {
+        WindowPosition(
             (work.x + (work.width - width) / 2).dp,
             (work.y + (work.height - height - 36).coerceAtLeast(0)).dp,
-        ),
+        )
+    }
+    return WindowState(
+        position = position,
         size = DpSize(width.dp, height.dp),
     )
 }
@@ -73,7 +92,7 @@ internal fun ApplicationScope.DesktopLyricsWindow(
     onOptions: (DesktopLyricsOptions) -> Unit,
     onClose: () -> Unit,
 ) {
-    var unlockPosition by remember { mutableStateOf<WindowPosition?>(null) }
+    var hovered by remember { mutableStateOf(false) }
     val unlock = { onOptions(options.copy(locked = false)) }
     Window(
         onCloseRequest = onClose,
@@ -85,18 +104,9 @@ internal fun ApplicationScope.DesktopLyricsWindow(
         focusable = false,
         alwaysOnTop = true,
     ) {
-        var hovered by remember { mutableStateOf(false) }
         LaunchedEffect(window, options.locked) {
             while (!window.isShowing) delay(16)
             window.setLyricsMousePassthrough(options.locked)
-            if (options.locked) {
-                hovered = false
-                val bounds = window.bounds
-                val buttonX = bounds.x + bounds.width - UnlockButtonSize.value.toInt() - 8
-                unlockPosition = WindowPosition(buttonX.dp, (bounds.y + 4).dp)
-                return@LaunchedEffect
-            }
-            unlockPosition = null
             // Windows may pass mouse events through fully transparent pixels.
             while (isActive) {
                 val cursor = MouseInfo.getPointerInfo()?.location
@@ -116,12 +126,16 @@ internal fun ApplicationScope.DesktopLyricsWindow(
             WindowDraggableArea(modifier) {}
         }
     }
-    val buttonPosition = unlockPosition
-    if (options.locked && buttonPosition != null) {
-        val buttonState = remember(buttonPosition) {
-            WindowState(position = buttonPosition, size = DpSize(UnlockButtonSize, UnlockButtonSize))
+    if (options.locked) {
+        val buttonState = remember(state.position, state.size) {
+            val position = WindowPosition(
+                state.position.x + state.size.width - UnlockButtonSize - 8.dp,
+                state.position.y + 4.dp,
+            )
+            WindowState(position = position, size = DpSize(UnlockButtonSize, UnlockButtonSize))
         }
         Window(
+            visible = hovered,
             onCloseRequest = unlock,
             state = buttonState,
             title = "YuriLyric 解锁桌面歌词",

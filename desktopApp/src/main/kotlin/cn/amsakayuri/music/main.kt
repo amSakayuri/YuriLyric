@@ -62,7 +62,6 @@ fun main() = application {
     val initialPreferences = remember { preferences.load() }
     val themeStore = remember { DesktopThemeStore(applicationDirectory()) }
     val themeLibrary = remember { runCatching { themeStore.load(initialPreferences) } }
-    var lyricsVisible by remember { mutableStateOf(false) }
     var lyricsOptions by remember { mutableStateOf(DesktopLyricsOptions()) }
     var lyricsWindowState by remember { mutableStateOf<WindowState?>(null) }
     var lyricPreferences by remember { mutableStateOf(initialPreferences) }
@@ -179,23 +178,27 @@ fun main() = application {
                         onCheck = updateCheck?.let { check -> { check.start(manual = true) } },
                     )
                 },
-                desktopLyricsVisible = lyricsVisible,
+                desktopLyricsVisible = lyricsWindowState != null,
                 onToggleDesktopLyrics = {
-                    if (lyricsWindowState == null) {
-                        lyricsWindowState = desktopLyricsWindowState(window.graphicsConfiguration, lyricsOptions)
-                    }
-                    lyricsVisible = !lyricsVisible
+                    lyricsWindowState = if (lyricsWindowState == null) {
+                        desktopLyricsWindowState(window.graphicsConfiguration, lyricsOptions, settings.loadLyricsPosition())
+                    } else null
                 },
             )
         }
     }
-    if (lyricsVisible) {
-        val state = checkNotNull(lyricsWindowState)
+    lyricsWindowState?.let { state ->
+        DisposableEffect(state) {
+            onDispose {
+                val position = state.position as? WindowPosition.Absolute
+                if (position != null) settings.saveLyricsPosition(position.x.value.toInt(), position.y.value.toInt())
+            }
+        }
         DesktopLyricsWindow(
             state, playback, neteaseAccount, lyricsTheme, lyricPreferences,
             options = lyricsOptions,
             onOptions = { lyricsOptions = it },
-            onClose = { lyricsVisible = false },
+            onClose = { lyricsWindowState = null },
         )
     }
 }

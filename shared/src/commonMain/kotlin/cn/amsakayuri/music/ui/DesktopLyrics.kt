@@ -21,12 +21,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -400,7 +399,8 @@ private fun DesktopLyricsControl(
 fun DesktopLyricsUnlockButton(theme: PlayerTheme, onUnlock: () -> Unit) {
     val colors = remember(theme) { theme.colorScheme(darkMode = true) }
     Box(
-        Modifier.fillMaxSize().clip(CircleShape).background(colors.surface.copy(alpha = .94f)).clickable(
+        // Windows passes clicks through zero-alpha pixels. Keep the entire hit area usable.
+        Modifier.fillMaxSize().background(Color(0x01000000)).clickable(
             interactionSource = null,
             indication = null,
             role = Role.Button,
@@ -408,10 +408,17 @@ fun DesktopLyricsUnlockButton(theme: PlayerTheme, onUnlock: () -> Unit) {
         ),
         contentAlignment = Alignment.Center,
     ) {
+        val lock = painterResource(Res.drawable.desktop_lyrics_locked)
         Icon(
-            painterResource(Res.drawable.desktop_lyrics_locked),
+            lock,
+            contentDescription = null,
+            modifier = Modifier.padding(7.dp).offset(y = 1.dp),
+            tint = Color.Black.copy(alpha = .8f),
+        )
+        Icon(
+            lock,
             contentDescription = "解锁桌面歌词",
-            modifier = Modifier.padding(9.dp),
+            modifier = Modifier.padding(7.dp),
             tint = colors.onSurface,
         )
     }
