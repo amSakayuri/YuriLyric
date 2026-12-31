@@ -8,29 +8,37 @@ function Invoke-CheckedCommand($executable) {
     }
 }
 
+function Get-CommitVersion($sha) {
+    $script = Invoke-CheckedCommand git show "${sha}:desktopApp/build.gradle.kts"
+    $declarations = @($script | Where-Object { $_ -cmatch '^\s*val\s+appVersion\b' })
+    if ($declarations.Count -ne 1 -or
+        $declarations[0] -cnotmatch '^\s*val\s+appVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$') {
+        throw "$sha must declare exactly one literal appVersion in desktopApp/build.gradle.kts (e.g. 1.3.4)."
+    }
+    $value = $Matches[1]
+    $version = $value -as [version]
+    if (!$version -or $version.ToString() -cne $value -or
+        $version.Major -gt 255 -or $version.Minor -gt 255 -or $version.Build -gt 65535) {
+        throw "Invalid Windows package version '$value' in $sha. Use canonical major.minor.patch up to 255.255.65535."
+    }
+    return $version
+}
+
 function Get-PushedCommits($before, $after) {
-    # The last local version before automated releases was 1.2.0.
-    $baseline = 'e87e77118cc2ae854b582f85099182ca8397dc99'
-    $mainHistory = @(Invoke-CheckedCommand git rev-list --first-parent $after)
-    if ($baseline -notin $mainHistory -or $before -notin $mainHistory) {
-        throw 'Release numbering requires an append-only first-parent history on main.'
+    if ($before -notin (Invoke-CheckedCommand git rev-list --first-parent $after)) {
+        throw 'Release publishing requires an append-only first-parent history on main.'
     }
-
-    $baselineCount = [int](Invoke-CheckedCommand git rev-list --count $baseline)
-    $patch = [int](Invoke-CheckedCommand git rev-list --count $before) - $baselineCount
-    if ($patch -lt 0) {
-        throw 'The push starts before the release baseline.'
-    }
-
-    # Number each merge's new ancestors relative to its first parent so later pushes and re-runs agree.
+    # Validate the entire push in release order before creating any tags or drafts.
+    $previous = Get-CommitVersion $before
     $parent = $before
     foreach ($mainCommit in (Invoke-CheckedCommand git rev-list --first-parent --reverse "$before..$after")) {
         foreach ($sha in (Invoke-CheckedCommand git rev-list --topo-order --reverse "$parent..$mainCommit")) {
-            $patch++
-            if ($patch -gt 65535) {
-                throw 'The Windows Installer build number has reached its limit. Advance the release series.'
+            $version = Get-CommitVersion $sha
+            if ($version -le $previous) {
+                throw "Commit $sha declares appVersion $version. Each commit must increase appVersion above $previous."
             }
-            [pscustomobject]@{ Sha = $sha; Version = [version]"1.2.$patch" }
+            [pscustomobject]@{ Sha = $sha; Version = $version }
+            $previous = $version
         }
         $parent = $mainCommit
     }
@@ -46,15 +54,7 @@ function Get-ReleaseTagCommit($tag) {
     if ($refs.Count -gt 0) { return ($refs[0] -split "`t")[0] }
 }
 
-function Build-WindowsPackages($worktree, $version) {
-    $buildFile = Join-Path $worktree 'desktopApp/build.gradle.kts'
-    $buildScript = [IO.File]::ReadAllText($buildFile)
-    $versionDeclaration = [regex]'(?m)^val appVersion = "[0-9]+\.[0-9]+\.[0-9]+"(?=\r?$)'
-    if ($versionDeclaration.Matches($buildScript).Count -ne 1) {
-        throw 'Expected a single appVersion declaration in desktopApp/build.gradle.kts.'
-    }
-    [IO.File]::WriteAllText($buildFile, $versionDeclaration.Replace($buildScript, "val appVersion = `"$version`""))
-
+function Build-WindowsPackages($worktree) {
     Push-Location -LiteralPath $worktree
     try {
         Invoke-CheckedCommand .\gradlew.bat check :desktopApp:packageWindows | Out-Host
@@ -98,7 +98,7 @@ function Publish-CommitRelease($repository, $commit) {
         $notesFile = Join-Path $temporaryPath 'release-notes.txt'
         try {
             Invoke-CheckedCommand git worktree add --detach $worktree $commit.Sha | Out-Host
-            Build-WindowsPackages $worktree $commit.Version
+            Build-WindowsPackages $worktree
             $assets = @(foreach ($path in $missingPaths) {
                 $asset = Join-Path $worktree $path
                 if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing release asset $asset." }
